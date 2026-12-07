@@ -97,9 +97,11 @@ See [docs/database.md](docs/database.md).
 
 ## Next steps (in order)
 
-1. Deploy: Vercel (client) + Node host (server) + Waha's existing MongoDB
-   Atlas cluster — see `docs/deployment.md`. Waha's Atlas connection
-   string is NOT in the repo; it goes into the backend host's env vars.
+1. Deploy: Vercel (client) + Vercel serverless backend (`server/api/index.js`,
+   no card required — Render needs a card on file even for Free) + Waha's
+   existing MongoDB Atlas cluster — see `docs/deployment.md`. Waha's Atlas
+   connection string is NOT in the repo; it goes into the backend host's
+   env vars.
 2. First live runs: a single `POST /trends/sync` (Google Trends, env-gated)
    and an `fx-rates` sync job, to confirm the real endpoints.
 3. Configure an email provider for password-reset delivery (optional).

@@ -7,7 +7,8 @@ Free/low-cost tiers first. No Redis, no Kubernetes.
 | Piece | Hosting | Notes |
 | --- | --- | --- |
 | Frontend (`client/`) | Vercel (free tier) | Static Vite build; set `VITE_API_URL` to the API origin |
-| Backend (`server/`) | Render free tier (or Railway) | Node.js service from `server/`; `npm install && npm start` |
+| Backend (`server/`) | Vercel serverless (free tier, **no card required**) — see §2A | `server/api/index.js` reuses the Express app as one Serverless Function; `server/vercel.json` rewrites `/api/v1/*` and `/health` to it |
+| Backend alternative (`server/`) | Render free tier (or Railway) — **Render requires a card on file even for Free** | Long-running Node.js service from `server/`; `npm install && npm start` — see §2B |
 | Database | MongoDB Atlas (Waha already has a cluster — see below) | Backend connects with `MONGODB_URI` |
 | File storage | None required initially | Uploads are parsed in memory (multer memory storage, 10 MB default) |
 
@@ -16,7 +17,9 @@ Free/low-cost tiers first. No Redis, no Kubernetes.
 - Node.js 20+ and npm.
 - A GitHub account with access to the repo (pushes only happen with Waha's go-ahead).
 - MongoDB Atlas access (Waha already has a cluster — step 1).
-- A Render (or Railway) account and a Vercel account.
+- A Vercel account (frontend + backend). A Render (or Railway) account
+  is only needed if you use the Render backend alternative (§2B) — note
+  Render requires a payment card on file even for its Free tier.
 
 ## 1. Database — MongoDB Atlas (existing cluster first)
 
@@ -34,9 +37,9 @@ chat logs, or screenshots.
    database* is fine for this app). Note the username and password — the
    password is shown only once; if it is lost, reset it from this page.
 3. **Network access:** left menu → *Network Access* → *Add IP Address*.
-   Render's outbound IPs change, so for this hobby deploy allow
+   Vercel's and Render's outbound IPs change, so for this hobby deploy allow
    `0.0.0.0/0` (all IPs) and rely on the database user's password for
-   security. (Tightening this to Render's static IPs is a later hardening
+   security. (Tightening this to a host's static IPs is a later hardening
    step, not a first-deploy blocker.)
 4. **Connection string:** *Database* → *Connect* → *Drivers* (or
    *Compass*) → copy the `mongodb+srv://...` string. Replace `<password>`
@@ -56,11 +59,58 @@ the backend (e.g. Frankfurt `eu-central-1` for Render's EU region) →
 create the database user and network access as above → copy the
 connection string as above.
 
-## 2. Backend — Render (Node host)
+## 2A. Backend — Vercel serverless (recommended, no card required)
 
-Primary choice: Render free tier. (Railway works the same way — the
-service is a plain Node app; see the Railway notes at the end of this
-section.)
+Use this when Render asks for a card: Vercel's Hobby tier needs no card.
+The backend is a second Vercel project from the same repo.
+
+How it works: `server/api/index.js` is the Serverless Function entry
+point. It imports the same `createApp()` from `src/app.js` — no routes
+are duplicated — connects to MongoDB lazily and caches the connection
+across warm invocations, and never calls `app.listen()` or
+`bootAutomation()` (scheduled timers cannot run in serverless; on-demand
+sync via `POST /api/v1/automation/sync` still works). `server/vercel.json`
+rewrites `/api/v1/*`, `/health` and `/` to that function, with
+`maxDuration: 10` (the Hobby cap). The long-running entry
+(`src/index.js`, `npm start`) is untouched and still works for
+Render/Railway/local.
+
+1. In Vercel: *Add New → Project* → import the GitHub repo
+   (same repo as the frontend — a second project from it).
+2. **Project name:** e.g. `kdp-intelligence-backend`.
+3. **Root directory:** `server`
+4. **Framework preset:** Other (no build step — Vercel runs `npm install`
+   in `server/`; there is nothing to build).
+5. **Environment variables** (Vercel dashboard → Project → *Settings* →
+   *Environment Variables* — never in the repo): set every variable
+   listed in the *Server* column of the table in section 4 below. At
+   minimum:
+   `NODE_ENV=production`, `MONGODB_URI` (the Atlas string from step 1),
+   `JWT_SECRET` (a long random string, **minimum 32 characters** — the
+   app refuses to start with a shorter one; generate with
+   `openssl rand -base64 48`), `CLIENT_URL=https://kdp-intelligence-frontend.vercel.app`
+   (the frontend URL from step 3 — set it before the first backend
+   deploy if you already know it).
+   No `PORT` is needed: Vercel invokes the function, it does not listen
+   on a port.
+6. Deploy. Note the backend URL, e.g.
+   `https://kdp-intelligence-backend.vercel.app`.
+7. Verify: `GET https://<backend>.vercel.app/health` → `200`
+   `{ "status": "ok", "service": "kdp-intelligence-server" }`. The first
+   request after idle can take a few seconds (cold start + Mongo connect);
+   that is normal. Then go to step 3 and set the frontend's `VITE_API_URL`
+   to `https://<backend>.vercel.app/api/v1`, and redeploy the frontend.
+
+Limits to know: Hobby functions are capped at 10 s per invocation
+(`maxDuration` in `server/vercel.json`) — long imports of very large
+files can hit this; split big CSV/XLSX files if that happens. Scheduled
+automation does not run on Vercel (see above).
+
+## 2B. Backend — Render (Node host, card required)
+
+Alternative to §2A, only if you are happy to put a card on file: Render
+requires a payment card even for its Free tier (it does a temporary $1
+authorization). If you do not want to add a card, use §2A instead.
 
 1. In Render: *New → Web Service* → connect the GitHub repo.
 2. **Root directory:** `server` (Render builds/runs inside it).
@@ -89,13 +139,18 @@ also injects `PORT` automatically.
 3. **Framework preset:** Vite (auto-detected).
 4. **Build command:** `npm run build`
 5. **Output directory:** `dist/`
-6. **Environment variable:** `VITE_API_URL=https://<your-render-service>.onrender.com/api/v1`
-   (the Render backend URL from step 2, with `/api/v1` appended).
+6. **Environment variable:** `VITE_API_URL=https://<your-backend>.vercel.app/api/v1`
+   (the backend URL from step 2A, with `/api/v1` appended; if you used the
+   Render backend in step 2B instead, use
+   `https://<your-render-service>.onrender.com/api/v1`).
    Set it for *Production* (and *Preview* if you use preview deploys).
    **This is the only variable the frontend gets — see section 4.**
+   Changing it requires a frontend redeploy (Vercel reads env vars at
+   build time).
 7. Deploy. Note the `https://<project>.vercel.app` URL and put it into the
-   backend's `CLIENT_URL` (Render → *Environment* → redeploy, or set it
-   before the first backend deploy if you already know it).
+   backend's `CLIENT_URL` (Vercel backend project → *Settings* →
+   *Environment Variables* → redeploy, or set it before the first backend
+   deploy if you already know it; on Render, *Environment* → redeploy).
 
 > Local dev equivalent: `client/.env` with
 > `VITE_API_URL=http://localhost:5000/api/v1`; the Vite dev server also
@@ -103,10 +158,10 @@ also injects `PORT` automatically.
 
 ## 4. Environment variables — which goes where
 
-| Variable | Server (Render) | Client (Vercel) | Notes |
+| Variable | Server (Vercel §2A or Render §2B) | Client (Vercel) | Notes |
 | --- | --- | --- | --- |
 | `NODE_ENV` | `production` | — | |
-| `PORT` | Render sets it | — | App reads `env.PORT` |
+| `PORT` | Render sets it; not needed on Vercel | — | App reads `env.PORT` (long-running entry only) |
 | `CLIENT_URL` | `https://<app>.vercel.app` | — | CORS allow-list; must match the Vercel URL exactly |
 | `MONGODB_URI` | Atlas `mongodb+srv://…/kdp-intelligence` | — | **Secret** |
 | `JWT_SECRET` | long random string, ≥ 32 chars | — | **Secret**; generate with `openssl rand -base64 48` |
@@ -123,7 +178,7 @@ also injects `PORT` automatically.
 | `AMAZON_ADS_CLIENT_ID` / `AMAZON_ADS_CLIENT_SECRET` / `AMAZON_ADS_REFRESH_TOKEN` / `AMAZON_ADS_PROFILE_ID` / `AMAZON_ADS_REGION` | (only after Amazon Ads API approval) | — | **Secrets**; until set, Ads data comes from CSV/XLSX imports |
 | `GOOGLE_TRENDS_ENABLED` | `false` | — | Optional |
 | `REDDIT_ENABLED` / `REDDIT_USER_AGENT` | `true` / `KDP-Intelligence/1.0` | — | Optional |
-| `VITE_API_URL` | — | `https://<render-service>.onrender.com/api/v1` | **The only client variable** — it is public by design |
+| `VITE_API_URL` | — | `https://<backend>.vercel.app/api/v1` (or `https://<render-service>.onrender.com/api/v1` for a Render backend) | **The only client variable** — it is public by design |
 
 Rules:
 
@@ -147,10 +202,11 @@ Rules:
 Run these in order after both deploys. If a step fails, stop and fix it
 before moving on — do not skip ahead.
 
-1. **Backend health:** `GET https://<render-service>.onrender.com/health`
+1. **Backend health:** `GET https://<backend>.vercel.app/health`
    → `200 { "status": "ok", "service": "kdp-intelligence-server" }`.
-   (Render free instances sleep when idle — the first request can take
-   ~30–60 s to wake the service; that is normal.)
+   (On Vercel the first request after idle can take a few seconds — cold
+   start + Mongo connect; on Render free instances it can take ~30–60 s
+   to wake the service; both are normal.)
 2. **Frontend loads:** open the Vercel URL; the login page renders with
    no console errors.
 3. **Register the first user:** register with name/email/password. This
@@ -164,7 +220,7 @@ before moving on — do not skip ahead.
 6. **Spot-check the API:** while logged in, `GET /api/v1/sales/summary`
    returns the imported totals.
 7. **AI (optional):** only if LLM prose is wanted, set `AI_PROVIDER` +
-   `AI_API_KEY` on Render and redeploy — the deterministic analyst works
+   `AI_API_KEY` on the backend host and redeploy — the deterministic analyst works
    without them.
 8. **Amazon Ads API (optional):** requires separate Amazon registration/
    approval; until credentials are set the adapter reports Not Connected
@@ -181,11 +237,13 @@ before moving on — do not skip ahead.
   re-imported row is counted as skipped, not duplicated) or by deleting
   the bad `ImportJob` / records from Atlas.
 - **Rotate a leaked secret:** generate a new value, update it in the
-  Render dashboard (and, for `JWT_SECRET`, note that **all users are
-  logged out** — existing cookies stop validating), redeploy, and verify
-  login works again. For `MONGODB_URI`, change the database user's
-  password in Atlas (*Database Access*) and update the connection string
-  in Render. Never reuse a leaked secret.
+  backend host's dashboard (Vercel backend project → *Settings* →
+  *Environment Variables*, or Render → *Environment*) (and, for
+  `JWT_SECRET`, note that **all users are logged out** — existing cookies
+  stop validating), redeploy, and verify login works again. For
+  `MONGODB_URI`, change the database user's password in Atlas
+  (*Database Access*) and update the connection string in the backend
+  host. Never reuse a leaked secret.
 - **Atlas backups:** M0 (free) has no automated backups — export data
   manually (`mongodump` / Atlas UI → *Export*) before any risky
   operation.

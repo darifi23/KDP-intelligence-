@@ -219,3 +219,35 @@ routes, royalty rule, AI mode).
       (`~/workspace/kdp-intelligence.muse-github-snapshot-sync.json`,
       last commit 701fd59d83650d653a40264c4da934b0b6b2694f); the new/changed
       files must be re-selected for the next snapshot.
+
+## 2026-12-07 — Vercel serverless backend (no card required)
+
+Render requires a payment card on file even for its Free tier, so the
+backend was adapted to deploy on Vercel serverless instead (Hobby tier,
+no card). Added:
+- `server/api/index.js` — Serverless Function entry reusing `createApp()`
+  from `src/app.js` (no duplicated routes); lazy cached MongoDB connection
+  (`ensureDb`, reuses warm mongoose connection); never calls `app.listen`
+  or `bootAutomation` (scheduled timers cannot run in serverless;
+  on-demand sync still works). Strips a `/api/index` rewrite prefix from
+  req.url when Vercel hands it over, no-op otherwise.
+- `server/vercel.json` — rewrites `/api/v1/*`, `/health`, `/` to
+  `/api/index`; `maxDuration: 10` (Hobby cap).
+- `server/tests/vercel-entry.test.js` — 7 tests: handler export, prefix
+  stripping, warm-connection reuse, /health and real API routes served
+  through the handler (via mongodb-memory-server), and no scheduler/listen.
+- `server/.env.example` + `docs/deployment.md` (§2A) + `IMPLEMENTATION_PLAN.md`:
+  Vercel-backend deploy steps and env vars (placeholders only).
+
+Verification (2026-12-07): `node --check` on new files passes;
+`cd server && npm test` 69/69 pass (was 62/62; +7 vercel-entry tests);
+`node scripts/e2e-smoke.mjs` 9/9 pass; `cd client && npm run build`
+succeeds (entry 32.72 kB, unchanged). `src/index.js` / `npm start`
+long-running entry unchanged. No `.env` created, no real secrets in tree.
+
+Remaining limitations of the Vercel backend: Hobby functions cap at 10 s
+per invocation (cold start + Mongo connect can take a few seconds);
+scheduled automation does not run (use on-demand sync); very large file
+imports may hit the 10 s cap — split big files. After deploy, set the
+frontend's `VITE_API_URL` to `https://<backend>.vercel.app/api/v1` and
+redeploy the frontend (Vite embeds it at build time).
