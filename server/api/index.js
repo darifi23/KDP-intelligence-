@@ -36,6 +36,9 @@ let app = null;
  * - readyState 2 (connecting): wait for the in-flight connection.
  * - readyState 0 (disconnected) / 3 (disconnecting): (re)connect via the
  *   shared connectDB() helper (same URI/options as the long-running entry).
+ *   Serverless functions cap at 10 s, so use a 5 s server-selection timeout
+ *   here: a DB failure must surface as a 503 from ensureDb() instead of
+ *   hanging until the function itself times out.
  */
 export async function ensureDb() {
   if (mongoose.connection.readyState === 1) return mongoose.connection;
@@ -43,7 +46,7 @@ export async function ensureDb() {
     await mongoose.connection.asPromise();
     return mongoose.connection;
   }
-  return connectDB();
+  return connectDB(undefined, { serverSelectionTimeoutMS: 5000 });
 }
 
 /**
