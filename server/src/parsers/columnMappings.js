@@ -155,6 +155,22 @@ export const REPORT_MAPPINGS = {
     required: ['date'],
     detect: ['interest_over_time'],
   },
+
+  'expenses': {
+    label: 'Expense CSV (manual expense log — creates Expense records)',
+    fields: {
+      date: { variants: ['date', 'expense_date', 'transaction_date'], type: 'date', description: 'Date of the expense' },
+      category: { variants: ['category', 'expense_category', 'type'], type: 'string', description: 'Must match the Expense enum: ads, cover, editing, formatting, tools, tax, other' },
+      description: { variants: ['description', 'details', 'note', 'memo', 'item'], type: 'string', description: 'What the expense was for' },
+      amount: { variants: ['amount', 'cost', 'total', 'price', 'expense_amount'], type: 'money', description: 'Amount spent' },
+      currency: { variants: ['currency', 'curr'], type: 'string', description: 'Currency code of the amount' },
+      marketplace: { variants: ['marketplace', 'market_place', 'country', 'store'], type: 'string', description: 'Marketplace the expense relates to (optional)' },
+      book: { variants: ['book', 'book_title', 'title'], type: 'string', description: 'Book title the expense relates to (optional)' },
+      asin: { variants: ['asin', 'asin_isbn', 'isbn'], type: 'string', description: 'ASIN of the book the expense relates to (optional)' },
+    },
+    required: ['date', 'category', 'amount'],
+    detect: ['expense_category', 'expense_amount'],
+  },
 };
 
 export const REPORT_TYPES = Object.keys(REPORT_MAPPINGS);

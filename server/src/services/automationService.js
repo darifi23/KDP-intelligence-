@@ -10,9 +10,11 @@
  *   monitorWorkspace(workspaceId, options)         — failed-job monitoring.
  *
  * The server entrypoint (src/index.js, owned by another agent) should call
- * startAutomation() once per workspace after connecting to Mongo — or, for
- * a single-workspace deployment, once at boot with the workspace id from
- * config. Schedules are in-process (see jobs/scheduler.js limitations).
+ * bootAutomation() once at boot, after connecting to Mongo. It starts the
+ * schedules for every workspace (on schedule) while POST /automation/sync
+ * triggers individual jobs on demand. bootAutomation() is guarded: it runs
+ * at most once per process and is skipped entirely when MONGODB_URI is not
+ * set or Mongoose is not connected.
  */
 
 import { Scheduler } from '../jobs/scheduler.js';
@@ -23,6 +25,66 @@ import logger from '../utils/logger.js';
 
 /** workspaceId (string) -> Scheduler. One scheduler per workspace. */
 const schedulers = new Map();
+
+/** bootAutomation() guard: at most one boot attempt per process. */
+let bootAttempted = false;
+
+/**
+ * Boot entrypoint for the server entrypoint (src/index.js):
+ *   await bootAutomation();
+ * Starts the scheduled jobs for every workspace in the DB (on schedule;
+ * on-demand runs go through triggerSync / POST /automation/sync).
+ * Guarded: runs at most once per process, and is skipped when MONGODB_URI
+ * is not set or Mongoose is not connected — so a server started without a
+ * database never crashes on automation, it just logs and carries on.
+ * @returns {Promise<{started:boolean, reason?:string, workspaces?:number, startedWorkspaces?:string[]}>}
+ */
+export async function bootAutomation({ trendTerms = [], redditSubreddits = ['selfpublish', 'writing'] } = {}) {
+  if (bootAttempted) {
+    logger.warn('[automation] bootAutomation() called twice in this process — ignoring second call');
+    return { started: false, reason: 'already-booted' };
+  }
+  bootAttempted = true;
+  if (!process.env.MONGODB_URI) {
+    logger.warn('[automation] MONGODB_URI is not set — automation boot skipped (on-demand sync still works once Mongo is up)');
+    return { started: false, reason: 'no-mongodb-uri' };
+  }
+  let mongoose;
+  try {
+    ({ default: mongoose } = await import('mongoose'));
+  } catch (err) {
+    logger.warn(`[automation] could not load mongoose — automation boot skipped: ${err.message}`);
+    return { started: false, reason: 'mongoose-unavailable' };
+  }
+  if (mongoose.connection?.readyState !== 1) {
+    logger.warn('[automation] MongoDB is not connected — automation boot skipped (start it after connectDB())');
+    return { started: false, reason: 'mongodb-not-connected' };
+  }
+  let workspaces;
+  try {
+    const { default: Workspace } = await import('../models/Workspace.js');
+    workspaces = await Workspace.find({}).select('_id defaultCurrency').lean();
+  } catch (err) {
+    logger.warn(`[automation] could not list workspaces — automation boot skipped: ${err.message}`);
+    return { started: false, reason: 'workspace-list-failed' };
+  }
+  const startedWorkspaces = [];
+  for (const ws of workspaces) {
+    try {
+      startAutomation({
+        workspaceId: String(ws._id),
+        workspaceCurrency: ws.defaultCurrency ?? 'MAD',
+        trendTerms,
+        redditSubreddits,
+      });
+      startedWorkspaces.push(String(ws._id));
+    } catch (err) {
+      logger.warn(`[automation] could not start automation for workspace ${ws._id}: ${err.message}`);
+    }
+  }
+  logger.info(`[automation] boot complete: ${startedWorkspaces.length}/${workspaces.length} workspace(s) scheduled`);
+  return { started: true, workspaces: workspaces.length, startedWorkspaces };
+}
 
 export function startAutomation({
   workspaceId,
@@ -110,4 +172,4 @@ export async function monitorWorkspace(workspaceId, options = {}) {
   return monitorFailedJobs(workspaceId, options);
 }
 
-export default { startAutomation, stopAutomation, getScheduler, getAutomationStatus, triggerSync, monitorWorkspace };
+export default { startAutomation, bootAutomation, stopAutomation, getScheduler, getAutomationStatus, triggerSync, monitorWorkspace };

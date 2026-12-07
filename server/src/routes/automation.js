@@ -55,7 +55,15 @@ router.get('/jobs', asyncHandler(async (req, res) => {
     SyncJob.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     SyncJob.countDocuments(filter),
   ]);
-  return sendSuccess(res, items, 200, buildMeta({ page, limit, total }));
+  // Failed-job monitoring surface: every job carries its status, how many
+  // retries the scheduler attempted, and the last error — so a failed job
+  // is visible here instead of failing silently.
+  const jobs = items.map((j) => ({
+    ...j,
+    retryCount: j.retryCount ?? 0,
+    lastError: j.error ?? null,
+  }));
+  return sendSuccess(res, jobs, 200, buildMeta({ page, limit, total }));
 }));
 // Queue a sync. The actual sync worker lives in src/jobs/ + src/integrations/
 // (owned by another agent), so this records the job as queued and says so

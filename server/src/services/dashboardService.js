@@ -7,6 +7,7 @@ import Book from '../models/Book.js';
 import { parseDateRange } from '../utils/pagination.js';
 import { fromDecimal128, round2 } from '../utils/money.js';
 import { aggregateAdMetrics, netProfit, profitMargin } from '../utils/analytics.js';
+import { computeRoyaltyTotals, buildRoyaltyCoverage, royaltyCoverageKey } from '../utils/royaltyTotals.js';
 
 function rangeFilter(workspaceId, query = {}) {
   const f = { workspaceId };
@@ -27,11 +28,16 @@ export async function overview(workspaceId, query = {}) {
   ]);
   const units = sales.reduce((a, r) => a + (r.units ?? 0), 0);
   const revenue = round2(sales.reduce((a, r) => a + (fromDecimal128(r.grossRevenue) ?? 0), 0)) ?? 0;
-  const salesRoyalties = round2(sales.reduce((a, r) => a + (fromDecimal128(r.royalty) ?? 0), 0)) ?? 0;
-  const finalizedRoyalties = round2(royalties.filter((r) => r.status === 'finalized').reduce((a, r) => a + (fromDecimal128(r.royalty) ?? 0), 0)) ?? 0;
-  // RoyaltyRecord is the monthly royalty report; SalesRecord.royalty is the
-  // per-sale royalty from a sales report. Both are royalties earned.
-  const totalRoyalties = round2((royalties.reduce((a, r) => a + (fromDecimal128(r.royalty) ?? 0), 0)) + salesRoyalties) ?? 0;
+  // Royalty double-counting rule (see utils/royaltyTotals.js): a
+  // RoyaltyRecord for a (book, marketplace, month) supersedes the
+  // SalesRecord.royalty for that book/marketplace/month — the same money
+  // must never be added twice.
+  const royaltyTotals = computeRoyaltyTotals(
+    sales.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0 })),
+    royalties.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0, status: r.status })),
+  );
+  const finalizedRoyalties = royaltyTotals.finalizedTotal;
+  const totalRoyalties = royaltyTotals.total;
   const kenpPages = kenp.reduce((a, r) => a + (r.kenpPages ?? 0), 0);
   const adTotals = aggregateAdMetrics(ads.map((r) => ({
     impressions: r.impressions ?? 0, clicks: r.clicks ?? 0,
@@ -55,6 +61,9 @@ export async function performance(workspaceId, query = {}) {
     RoyaltyRecord.find(filter).sort({ date: 1 }).lean(),
     AdDailyMetric.find(filter).sort({ date: 1 }).lean(),
   ]);
+  // Coverage set for the royalty rule: (book, marketplace, month) keys
+  // that have an authoritative RoyaltyRecord.
+  const covered = buildRoyaltyCoverage(royalties);
   const byDate = {};
   const row = (d) => {
     byDate[d] = byDate[d] || { date: d, units: 0, revenue: 0, adSpend: 0, royalty: 0, estimated: 0, finalized: 0 };
@@ -65,6 +74,14 @@ export async function performance(workspaceId, query = {}) {
     const x = row(d);
     x.units += r.units ?? 0;
     x.revenue = round2((x.revenue ?? 0) + (fromDecimal128(r.grossRevenue) ?? 0));
+    // Royalty double-counting rule (see utils/royaltyTotals.js): a sales
+    // row's royalty counts here only as an estimate, and only when no
+    // RoyaltyRecord covers the same (book, marketplace, month).
+    if (!covered.has(royaltyCoverageKey(r))) {
+      const v = fromDecimal128(r.royalty) ?? 0;
+      x.royalty = round2((x.royalty ?? 0) + v);
+      x.estimated = round2((x.estimated ?? 0) + v);
+    }
   }
   for (const r of royalties) {
     const d = new Date(r.date).toISOString().slice(0, 10);

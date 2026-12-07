@@ -33,6 +33,7 @@ import {
   AiInsight,
 } from '../models/index.js';
 import { fromDecimal128 } from '../utils/money.js';
+import { computeRoyaltyTotals, buildRoyaltyCoverage, royaltyCoverageKey } from '../utils/royaltyTotals.js';
 import { AiProvider } from '../integrations/aiProvider.js';
 
 export { analyze, prioritizedRecommendations, DATA_INSUFFICIENT };
@@ -68,12 +69,17 @@ export async function buildAggregates(workspaceId, options = {}) {
   ]);
 
   // --- Sales by book (units + royalty + KENP) ------------------------------
+  // Royalty double-counting rule (see utils/royaltyTotals.js): a
+  // RoyaltyRecord for a (book, marketplace, month) supersedes the
+  // SalesRecord.royalty for that book/marketplace/month — the same money
+  // must never be added twice. Units are unaffected (only royalty dedupes).
+  const royaltyCovered = buildRoyaltyCoverage(royaltyRows);
   const byBookMap = new Map();
   for (const r of salesRows) {
     const key = r.asin ?? r.title ?? 'unknown';
     const b = byBookMap.get(key) ?? { asin: r.asin ?? null, title: null, units: 0, royalty: 0, currency: r.currency ?? 'USD', marketplace: r.marketplace };
     b.units += r.units ?? 0;
-    b.royalty += fromDecimal128(r.royalty) ?? 0;
+    if (!royaltyCovered.has(royaltyCoverageKey(r))) b.royalty += fromDecimal128(r.royalty) ?? 0;
     if (r.marketplace) b.marketplace = r.marketplace;
     byBookMap.set(key, b);
   }
@@ -158,8 +164,13 @@ export async function buildAggregates(workspaceId, options = {}) {
   }
 
   // --- Finance ---------------------------------------------------------------
-  const totalRoyalty = royaltyRows.reduce((s, r) => s + (fromDecimal128(r.royalty) ?? 0), 0)
-    || byBook.reduce((s, b) => s + (b.royalty ?? 0), 0);
+  // Deduplicated royalty total (same rule as above): RoyaltyRecord wins
+  // over SalesRecord.royalty for the same (book, marketplace, month).
+  const royaltyTotals = computeRoyaltyTotals(
+    salesRows.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0 })),
+    royaltyRows.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0, status: r.status })),
+  );
+  const totalRoyalty = royaltyTotals.total;
   const totalAdSpend = adRows.reduce((s, r) => s + (fromDecimal128(r.spend) ?? 0), 0);
   const totalOtherExpenses = expenseRows.reduce((s, r) => s + (fromDecimal128(r.amount) ?? 0), 0);
 
@@ -214,16 +225,33 @@ export async function analyzeWorkspace(workspaceId, options = {}) {
   }
   const analysis = analyze(aggregates);
 
+  // LLM prose is a bonus on top of the deterministic analysis: the
+  // recommendations above are computed from the numbers either way. When
+  // no provider is configured (or the call fails) the analysis stays
+  // deterministic and says so honestly via `mode`.
   let llmSummary = null;
+  let llmMode = 'deterministic';
+  let llmProvider = null;
+  let llmError = null;
   if (options.llm !== false) {
     try {
       const provider = new AiProvider();
       if (provider.configured) {
         llmSummary = await provider.summarizeAnalysis(aggregates);
+        if (llmSummary) {
+          llmMode = 'llm';
+          llmProvider = provider.providerLabel;
+        } else {
+          llmError = 'LLM returned an empty summary; using deterministic analysis.';
+        }
+      } else {
+        llmError = 'No AI provider configured (AI_API_KEY / AI_API_BASE_URL); using deterministic analysis.';
       }
     } catch (err) {
       // LLM prose is a bonus; a provider failure must not fail the analysis.
       llmSummary = null;
+      llmMode = 'deterministic';
+      llmError = `LLM call failed (${err.message}); using deterministic analysis.`;
     }
   }
 
@@ -238,7 +266,9 @@ export async function analyzeWorkspace(workspaceId, options = {}) {
       severity: rec.confidence === 'high' ? 'info' : 'info',
       status: 'unread',
       data: { supportingData: rec.supportingData, confidence: rec.confidence, expectedImpact: rec.expectedImpact, timePeriod: rec.timePeriod, sources: rec.sources },
-      model: llmSummary ? 'rule-based+llm-summary' : 'rule-based',
+      model: llmMode === 'llm' ? 'rule-based+llm-summary' : 'rule-based',
+      mode: llmMode,
+      provider: llmProvider,
     }));
     try {
       persistedInsights = await AiInsight.insertMany(docs);
@@ -247,7 +277,7 @@ export async function analyzeWorkspace(workspaceId, options = {}) {
     }
   }
 
-  return { available: true, analysis, llmSummary, persistedInsights: persistedInsights.length, period: aggregates.period };
+  return { available: true, analysis, llmSummary, mode: llmMode, provider: llmProvider, llmError, persistedInsights: persistedInsights.length, period: aggregates.period };
 }
 
 /** Read stored insights for a workspace (route-facing). */

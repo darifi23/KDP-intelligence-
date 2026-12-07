@@ -82,7 +82,15 @@ in-memory and returns the preview / validation report. `importService.js`
   - `ads-campaign` / `ads-keyword` → `Campaign` (+ `AdGroup`, `KeywordTarget`)
     upserted by name, then `AdDailyMetric` (unique: workspace + campaign + date)
   - `ads-search-term` → `SearchTerm`
-  - `trends` → `Trend` + `TrendSnapshot`
+  - `trends` → `Trend` (full master-prompt field set: topic, description,
+    country, sourceUrl, collectionDate, historicalInterest, growthRate,
+    direction, seasonality, publishingRelevance, competitionIndicators,
+    aiOpportunityScore + scoreExplanation; `score` mirrors
+    `aiOpportunityScore`) + `TrendSnapshot`
+  - Live trend fetches (`POST /trends/sync`, source `google-trends` /
+    `reddit`) are stored the same way by `services/trendsService.js`
+    (`storeFetchedTrend`); the latest Google Trends point is also recorded
+    as a `KeywordDailyMetric` row for that term.
   - Books are upserted into `Book` by ASIN when a row carries a title/ASIN.
 - In-batch duplicates are caught by the pipeline's composite-key dedupe;
   cross-batch duplicates are caught by the models' unique indexes

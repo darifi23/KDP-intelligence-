@@ -30,12 +30,12 @@ Browser (React) ── /api/v1 ── Express (routes → services → Mongoose 
 | --- | --- | --- |
 | 0 — Foundation | Monorepo, env examples, gitignore, docs, app boots | ✅ Done |
 | 1 — Design system | Sidebar/header, dark+light themes, reusable UI, responsive layout, filters | ✅ Done |
-| 2 — Backend & DB | Auth, users/workspaces, 29 Mongoose models, routes, validation, error handling | ✅ Done |
+| 2 — Backend & DB | Auth, users/workspaces, 31 Mongoose models, routes, validation, error handling | ✅ Done |
 | 3 — KDP analytics | Report imports, parsers, sales/royalty/KENP normalization, sales + finance analytics | ✅ Done (import pipeline wired to upload endpoint; verified by unit tests + parser smoke test, not yet against a live DB write) |
 | 4 — Advertising | Ads adapters, campaign import, campaign/keyword/search-term dashboards, ACOS/ROAS | ✅ Done (import + metrics; Ads API adapter is an honest not-configured stub until credentials exist) |
-| 5 — Market intelligence | Trend connectors, keyword research, niche analysis, competitor tracking + snapshots | ⚠️ Partial — models, routes, services, opportunity scorer and adapters exist; live trend/Reddit fetching is env-gated and untested against live sources; Trend model stores a subset of the prompt's fields (no description/sourceUrl/growth history yet); no KeywordDailyMetric model (keyword daily metrics aggregate to campaign-day grain) |
-| 6 — AI & automation | AI provider layer, AI Analyst, scheduled tasks, notifications, reports | ⚠️ Partial — deterministic analyst + scorer + reports + scheduler + sync jobs + notifications implemented; LLM prose is optional and env-gated; scheduler is single-instance in-process; automation starts on demand via `/automation/sync`, not per-workspace at boot |
-| 7 — Testing & deployment | Unit/API/DB tests, security checks, import validation, prod config, deployment docs | ⚠️ Partial — 15 unit tests pass (analytics + import validation); no DB-backed integration tests yet (no Mongo in build env); deployment docs written; production hardening checklist in DEVELOPMENT_LOG.md |
+| 5 — Market intelligence | Trend connectors, keyword research, niche analysis, competitor tracking + snapshots | ✅ Done — Trend model has the full prompt field set; KeywordDailyMetric model + history endpoints; Google Trends / Reddit live fetch env-gated (experimental, unverified against live endpoints — see log) |
+| 6 — AI & automation | AI provider layer, AI Analyst, scheduled tasks, notifications, reports | ✅ Done — LLM prose wired (mode labelled `llm`/`deterministic`); Mongo-locked scheduler boots at startup; royalty dedupe rule; RawRecord + reprocess; FX fallback chain; expense CSV import; token-based password reset |
+| 7 — Testing & deployment | Unit/API/DB tests, security checks, import validation, prod config, deployment docs | ✅ Done — 62 tests incl. 16 DB-backed; client code-split (entry 32.7 kB, was 868 kB); deployment docs rewritten for existing Atlas cluster + Vercel + Render |
 
 ## Modules (routes)
 
@@ -52,45 +52,55 @@ Browser (React) ── /api/v1 ── Express (routes → services → Mongoose 
 | AI Analyst | `/ai-analyst` | `POST /ai/analyze`, `POST /ai/ask`, `GET /ai/insights`, `/ai/recommendations`, `/ai/reports` |
 | Automation | `/automation` | `GET /automation/status|jobs|sync-jobs|integrations|logs|import-history`, `POST /automation/sync`, `POST /automation/integrations/:provider/connect|disconnect` |
 | Imports | `/imports` | `POST /imports/upload`, `GET /imports/history`, `GET/DELETE /imports/:id` |
-| Auth | `/login`, `/register` | `POST /auth/register|login|logout`, `GET /auth/me`, `POST /auth/forgot-password` (501: no email provider configured yet) |
+| Auth | `/login`, `/register`, `/reset-password` | `POST /auth/register|login|logout`, `GET /auth/me`, `POST /auth/forgot-password` + `POST /auth/reset-password` (token-based, SHA-256 hashed token + 1h expiry, single-use; dev-only reset URL in non-production — no email provider yet, so production delivery needs one) |
 
-## Database — 29 collections
+## Database — 31 collections
 
 users, workspaces, memberships, integrations, marketplaces, books,
 bookIdentifiers, salesRecords, royaltyRecords, kenpRecords, adProfiles,
 campaigns, adGroups, keywordTargets, searchTerms, adDailyMetrics, trends,
-trendSnapshots, keywords, niches, competitors, competitorSnapshots, expenses,
-exchangeRates, aiInsights, notifications, syncJobs, importJobs, auditLogs.
+trendSnapshots, keywords, keywordDailyMetrics, niches, competitors,
+competitorSnapshots, expenses, exchangeRates, aiInsights, notifications,
+syncJobs, importJobs, rawRecords, auditLogs.
 See [docs/database.md](docs/database.md).
 
 ## Known gaps (do not hide)
 
-1. **No live-DB verification yet** — no MongoDB was available in the build
-   environment. Unit tests (15/15) and parser smoke tests pass; DB-backed
-   flows (register → import → dashboard) need one run against a dev MongoDB.
-2. **No `RawRecord` model** — `reprocessImport()` throws a clear error;
-   invalid rows are kept (capped at 50) in `ImportJob.errors`.
-3. **No `KeywordDailyMetric` model** — keyword daily metrics aggregate to
-   campaign-day grain; the analyst reports DATA INSUFFICIENT for keyword
-   questions until it exists.
-4. **Amazon Ads API** needs registration/approval and credentials; the adapter
-   reports not-configured until then. Amazon KDP has no public reporting API —
-   CSV/XLSX import is the supported path.
-5. **Scheduler is single-instance** (in-process overlap lock only).
-6. **Trend model is a subset** of the prompt's field list (see Phase 5 above).
-7. **Password reset** returns 501 (no email provider configured).
-8. **Expense report files** have no parser — recorded as queued with an honest
-   message; expenses are entered manually in Finance.
+1. **No live verification against real external sources yet** — Google
+   Trends live fetch is experimental (undocumented endpoint, may 429/block);
+   FX Frankfurter hosts 404'd via the text-fetch proxy (fallback chain
+   proven only with mocked fetch); Amazon Ads API needs registration/
+   approval and credentials. All three report honest status/errors and
+   never invent data.
+2. **No production deployment yet** — needs Vercel + Node host + Waha's
+   existing Atlas cluster (see `docs/deployment.md`); verification used
+   mongodb-memory-server.
+3. **Password reset delivery:** the token flow is fully implemented, but
+   with no email provider a production user cannot receive the reset link
+   — it needs an email provider or an admin handing out the link.
+4. **Scheduler is single-instance for timers** (one process runs the
+   ticks); the Mongo lock only guarantees a schedule never overlaps
+   itself, across processes.
+5. **RawRecord cap:** imports over 10,000 rows store only the first
+   10,000 raw rows (noted on the ImportJob); reprocessing such a file
+   misses tail rows.
+6. **Per-keyword ad performance:** `KeywordDailyMetric` holds research
+   demand/competition, not ad spend/clicks/orders — ads-keyword imports
+   still aggregate to campaign-day grain in `AdDailyMetric`.
+7. **Expense re-import dedupe** relies on a Decimal128 equality match in
+   the upsert filter (no unique index on `Expense`); a duplicate could
+   theoretically slip through if values are stored with different
+   representations.
+8. **Client bundle:** entry is now 32.7 kB, but the recharts vendor chunk
+   is 424.68 kB and loads on first chart-page visit; further splitting
+   (per-chart lazy loading) is possible later.
 
 ## Next steps (in order)
 
-1. Run against a dev MongoDB: register, import the sample KDP + Ads reports,
-   verify dashboard/AI/finance end-to-end.
-2. Add DB-backed integration tests (mongodb-memory-server) for auth, import,
-   and dashboard flows.
-3. Add `RawRecord` + `KeywordDailyMetric` models and wire reprocessing.
-4. Expand the Trend model to the full prompt field list.
-5. Configure an email provider and implement password reset.
-6. Configure Amazon Ads API credentials and test a real sync.
-7. Deploy: Vercel (client) + Node host (server) + MongoDB Atlas — see
-   [docs/deployment.md](docs/deployment.md).
+1. Deploy: Vercel (client) + Node host (server) + Waha's existing MongoDB
+   Atlas cluster — see `docs/deployment.md`. Waha's Atlas connection
+   string is NOT in the repo; it goes into the backend host's env vars.
+2. First live runs: a single `POST /trends/sync` (Google Trends, env-gated)
+   and an `fx-rates` sync job, to confirm the real endpoints.
+3. Configure an email provider for password-reset delivery (optional).
+4. Configure Amazon Ads API credentials and test a real sync (optional).

@@ -19,7 +19,8 @@ supported). Marketplace filter: `?marketplace=amazon.com`.
 | POST | `/auth/login` | `{ email, password }` → sets cookie |
 | POST | `/auth/logout` | Clears cookie |
 | GET | `/auth/me` | `{ user, workspaces }` |
-| POST | `/auth/forgot-password` | 501 — no email provider configured yet |
+| POST | `/auth/forgot-password` | `{ email }` → always the same generic message (never reveals whether the email exists). Generates a crypto-random token, stores only its SHA-256 hash + 1h expiry. No email provider: in non-production only, the response also returns `devResetUrl` (labelled dev-only) |
+| POST | `/auth/reset-password` | `{ token, newPassword }` → verifies hash + expiry, sets the new password, single-use token is cleared. In production the reset link can only reach the user via an email provider (not yet configured) or an admin handing out the link |
 
 ## Dashboard
 
@@ -59,10 +60,16 @@ Conversion = orders/clicks, Break-even ACOS = royalty per sale / sales per sale.
 ## Trends / Research
 
 `GET /trends`, `GET /trends/:id`, `GET /trends/opportunities`,
-`GET /trends/categories`, `GET /research/keywords`,
+`GET /trends/categories`, `POST /trends/sync` (`{ source: "google-trends"|"reddit", term, geo?, timeframe?, subreddits? }` — one live fetch, then stores Trend + snapshots; Google Trends is experimental, env-gated by `GOOGLE_TRENDS_ENABLED=true`, and reports honest errors on 429/blocks, never fabricated data), `GET /research/keywords`,
 `POST /research/analyze` (`{ keyword, marketplace? }` — returns stored data
 or an honest no-data message), `POST /research/keywords`,
-`GET|DELETE /research/keywords/:id`, `GET /research/niches`,
+`GET|DELETE /research/keywords/:id`,
+`GET /research/keywords/:id/history` (`?marketplace=&from=&to=` — daily
+metrics for one keyword; `{ keyword, marketplace, count, hasData, metrics }`),
+`POST /research/keywords/:id/daily-metrics` (upsert one day of metrics:
+`{ date?, demandEstimate?, competition?, trendDirection?, source?,
+confidence? }` — same keyword + marketplace + day updates, never duplicates),
+`GET /research/niches`,
 `GET|POST /research/competitors`, `GET /research/competitors/compare`,
 `GET|PUT|DELETE /research/competitors/:id`.
 
@@ -80,8 +87,11 @@ Net Profit = Finalized Royalties − Ad Spend − Other Expenses.
 aggregates only), `GET /ai/insights`, `GET /ai/recommendations`
 (`{ recommendations, hasData, insufficientData }`), `GET /ai/reports`.
 Every recommendation carries recommendation, supportingData, reasoning,
-confidence, expectedImpact, timePeriod, sources. With no data the response
-says DATA INSUFFICIENT.
+confidence, expectedImpact, timePeriod, sources, and `mode` (`llm` when an
+LLM provider is configured via `AI_PROVIDER`/`AI_API_KEY`, otherwise
+`deterministic`) + `provider`. The deterministic analyst always runs on real
+aggregates; LLM prose is an optional bonus on top and is labelled as such.
+With no data the response says DATA INSUFFICIENT.
 
 ## Automation / Imports
 
@@ -93,8 +103,11 @@ says DATA INSUFFICIENT.
 credentials and return 400 otherwise).
 `POST /imports/upload?kind=sales|royalties|kenp|advertising|expenses`
 (multipart `file`; runs the import pipeline and returns the ImportJob with
-inserted/skipped/error counts), `GET /imports/history`, `GET|DELETE /imports/:id`.
-Expense files have no parser yet and are recorded as queued with an honest message.
+inserted/skipped/error counts), `GET /imports/history`, `GET|DELETE /imports/:id`,
+`POST /imports/:id/reprocess` (re-runs normalization/dedupe from the stored
+RawRecords — no re-upload needed; capped at 10,000 stored rows per import).
+Expense files are parsed by a real CSV parser (date, category, description,
+amount, currency); invalid rows are reported in ImportJob errors.
 
 ## Errors
 

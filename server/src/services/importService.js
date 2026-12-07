@@ -17,32 +17,31 @@
  * models' unique indexes are the final guard (upserts with $setOnInsert —
  * an existing record is NEVER overwritten, the row is counted as skipped).
  *
- * KNOWN GAP — keyword-level daily metrics: there is no KeywordDailyMetric
- * model, and AdDailyMetric has a unique index on (workspace, campaign,
- * date), so per-keyword-per-day metrics cannot be stored without colliding
- * with the campaign-day row. Keyword rows are therefore aggregated to
- * campaign-day grain for AdDailyMetric, and the per-keyword detail
- * (text / match type / bid) is kept on KeywordTarget. Per-keyword spend /
- * clicks / orders are NOT persisted until the models agent adds a
- * KeywordDailyMetric model. The analyst reports DATA INSUFFICIENT for
- * keyword questions until then — it does not invent keyword metrics.
+ * Keyword-level daily metrics: the KeywordDailyMetric model now exists
+ * (one row per keyword + marketplace + calendar day, populated by trend
+ * syncs and by POST /research/keywords/:id/daily-metrics). Ads-keyword
+ * import rows are still aggregated to campaign-day grain for
+ * AdDailyMetric, whose unique index is on (workspace, campaign, date);
+ * per-keyword ad spend/clicks/orders are NOT persisted by the import
+ * pipeline — KeywordDailyMetric holds research demand/competition, not
+ * ad performance. The analyst therefore reports DATA INSUFFICIENT for
+ * keyword ad-performance questions until that is modelled.
  * Search-term metrics DO persist (SearchTerm has its own collection).
  *
- * Raw records: there is no RawRecord model yet, so `reprocessImport()`
- * throws a clear error instead of pretending. Invalid rows are stored
- * (capped at 50) as strings in ImportJob.errors, with counts in
- * ImportJob.message. Proposed RawRecord schema for the models agent:
- *   { workspaceId, importJobId, rowNumber, raw: Mixed, dedupeKeyHash,
- *     status: 'pending|valid|invalid|duplicate' }
- *   + index { importJobId: 1, rowNumber: 1 }, unique { dedupeKeyHash: 1 }
+ * Raw records: every import persists its verbatim source rows as
+ * RawRecord documents (capped at 10,000 rows per import — see
+ * createMongooseStore.saveRawRecords), so `reprocessImport()` can re-run
+ * stages 5-9 from the stored raw data without re-uploading the file.
+ * ImportJob.message notes it when the raw copy was truncated.
  *
  * Trends imports have no ImportJob kind (ImportJob.kind enum is
  * sales|royalties|kenp|advertising|expenses), so they run with a UUID
- * batch id and persist Trend/TrendSnapshot directly.
+ * batch id and persist Trend/TrendSnapshot directly (no RawRecords).
  */
 
 import { ImportPipeline } from '../parsers/importPipeline.js';
 import { REPORT_TYPES } from '../parsers/columnMappings.js';
+import RawRecord from '../models/RawRecord.js';
 import {
   ImportJob,
   Book,
@@ -56,9 +55,12 @@ import {
   AdDailyMetric,
   Trend,
   TrendSnapshot,
+  Expense,
   ExchangeRate,
 } from '../models/index.js';
 import { toDecimal128 } from '../utils/money.js';
+
+export const MAX_RAW_ROWS_PER_IMPORT = 10000;
 
 export const REPORT_TYPE_TO_KIND = {
   'kdp-sales': 'sales',
@@ -67,6 +69,7 @@ export const REPORT_TYPE_TO_KIND = {
   'ads-campaign': 'advertising',
   'ads-keyword': 'advertising',
   'ads-search-term': 'advertising',
+  expenses: 'expenses',
   trends: null, // no ImportJob kind for trends — see header
 };
 
@@ -373,14 +376,148 @@ export function createMongooseStore({ workspaceId, importJobId }) {
       }
     }
 
+    if (reportType === 'expenses') {
+      // Expense rows are validated upstream (category must match the
+      // Expense enum — see parsers/validators.js), so rows reaching here
+      // create real Expense records. Re-importing the same file upserts on
+      // (workspace, date, category, description, amount): an existing
+      // expense is never duplicated, it is counted as skipped.
+      const bookByKey = new Map();
+      const ops = [];
+      for (const row of records) {
+        const date = toDate(row.date);
+        if (!date) continue;
+        let bookId = null;
+        const bookKey = row.asin
+          ? `asin:${String(row.asin).toUpperCase()}`
+          : row.book ? `title:${String(row.book).toLowerCase()}` : null;
+        if (bookKey) {
+          if (!bookByKey.has(bookKey)) {
+            const found = row.asin
+              ? await upsertBook({ asin: row.asin, title: row.book })
+              : await Book.findOne({ workspaceId: wsId, title: row.book });
+            bookByKey.set(bookKey, found);
+          }
+          bookId = bookByKey.get(bookKey)?._id ?? null;
+        }
+        const category = String(row.category ?? '').toLowerCase();
+        ops.push({
+          updateOne: {
+            filter: { workspaceId: wsId, date, category, description: row.description ?? null, amount: dec(row.amount) },
+            update: {
+              $setOnInsert: {
+                workspaceId: wsId, bookId, date, category,
+                description: row.description ?? null,
+                amount: dec(row.amount), currency: row.currency ?? 'USD',
+              },
+            },
+            upsert: true,
+          },
+        });
+      }
+      const r = await bulkUpsert(Expense, ops);
+      inserted += r.inserted;
+      skipped += r.skipped;
+    }
+
     return { insertedCount: inserted, skippedExisting: skipped };
+  }
+
+  /**
+   * Persist the verbatim parsed rows as RawRecords (pipeline stage 4), so
+   * the import can be reprocessed without re-uploading the file.
+   * Cap: at most MAX_RAW_ROWS_PER_IMPORT rows are stored (the first rows,
+   * in file order); the rest of the import still runs — only the stored
+   * raw copy is truncated, and the caller is told so it can note it on
+   * the ImportJob. No-op when this store has no importJobId (trends).
+   */
+  async function saveRawRecords({ importBatchId, reportType, sourceFileName, rows }) {
+    const total = rows?.length ?? 0;
+    if (!importJobId) return { stored: 0, truncated: false, total, skipped: 'no-import-job' };
+    const truncated = total > MAX_RAW_ROWS_PER_IMPORT;
+    const toStore = (rows ?? []).slice(0, MAX_RAW_ROWS_PER_IMPORT);
+    if (toStore.length === 0) return { stored: 0, truncated, total };
+    const docs = toStore.map((row, i) => {
+      const { __rowNumber, ...rawData } = row ?? {};
+      return {
+        workspaceId: wsId,
+        importJobId,
+        reportType,
+        sourceFileName,
+        rowNumber: typeof __rowNumber === 'number' ? __rowNumber : i + 2,
+        rawData,
+        status: 'pending',
+      };
+    });
+    try {
+      await RawRecord.insertMany(docs, { ordered: false });
+      return { stored: docs.length, truncated, total };
+    } catch (err) {
+      const writeErrors = err.writeErrors ?? [];
+      const dupErrors = writeErrors.filter((e) => e.code === 11000).length;
+      const nonDup = writeErrors.filter((e) => e.code !== 11000);
+      if (nonDup.length > 0) throw err; // real failure — do not swallow
+      return { stored: docs.length - dupErrors, truncated, total };
+    }
+  }
+
+  /**
+   * After a pipeline run, mark the stored RawRecords with their outcome:
+   * invalid rows get their validation error, duplicates are marked
+   * 'duplicate', everything else 'valid'. Best-effort: a failure here
+   * must not fail the import itself.
+   */
+  async function updateRawRecordStatuses({ invalidRows = [], duplicates = [] } = {}) {
+    if (!importJobId) return;
+    try {
+      const ops = [];
+      for (const inv of invalidRows) {
+        if (inv.rowNumber == null) continue;
+        const msg = (inv.errors ?? []).map((e) => `${e.field}: ${e.message}`).join('; ').slice(0, 500);
+        ops.push({
+          updateOne: {
+            filter: { workspaceId: wsId, importJobId, rowNumber: inv.rowNumber },
+            update: { $set: { status: 'invalid', error: msg || 'Invalid row' } },
+          },
+        });
+      }
+      for (const d of duplicates) {
+        if (d.rowNumber == null) continue;
+        ops.push({
+          updateOne: {
+            filter: { workspaceId: wsId, importJobId, rowNumber: d.rowNumber },
+            update: { $set: { status: 'duplicate' } },
+          },
+        });
+      }
+      if (ops.length > 0) await RawRecord.bulkWrite(ops, { ordered: false });
+      await RawRecord.updateMany(
+        { workspaceId: wsId, importJobId, status: 'pending' },
+        { $set: { status: 'valid' } },
+      );
+    } catch {
+      // Traceability bookkeeping only — never fail the import over it.
+    }
+  }
+
+  /**
+   * Load stored raw rows for a batch (used by pipeline.reprocess() when
+   * the caller does not pass rows in directly).
+   */
+  async function loadRawRecords(batchId) {
+    const id = batchId ?? importJobId;
+    if (!id) return [];
+    const rows = await RawRecord.find({ workspaceId: wsId, importJobId: id }).sort({ rowNumber: 1 }).lean();
+    return rows.map((r) => ({ ...(r.rawData ?? {}), __rowNumber: r.rowNumber }));
   }
 
   return {
     insertRecords,
+    saveRawRecords,
+    updateRawRecordStatuses,
+    loadRawRecords,
     // In-batch dedupe is done by the pipeline; cross-batch dedupe is done
     // by the models' unique indexes via upserts (see insertRecords).
-    // loadRawRecords is intentionally absent: no RawRecord model exists yet.
   };
 }
 
@@ -418,8 +555,8 @@ function kindForReportType(reportType) {
  * @param {object} input { file, fileName, reportType?, userId, workspaceId, dryRun? }
  * @returns {Promise<ImportResult & { importJobId }>}
  *
- * This is what routes/imports.js should call (the route currently only
- * records a queued job — wiring this in is a routes-agent change).
+ * This is what routes/imports.js calls for `POST /imports/upload`
+ * (and `POST /imports/:id/reprocess` calls `reprocessImport()` below).
  * `file` is a Buffer (multer memory storage), a path, a stream or CSV text.
  */
 export async function createImport({ file, fileName, reportType, userId, workspaceId, dryRun = false }) {
@@ -477,7 +614,16 @@ export async function createImport({ file, fileName, reportType, userId, workspa
     job.message = result.status === 'completed'
       ? `Imported ${result.insertedCount} rows (${result.skippedCount} skipped: ${result.validationReport?.invalid ?? 0} invalid, ${result.duplicates.length} in-file duplicates, ${result.dbSkippedCount ?? 0} already in DB).`
       : `Import failed: ${result.errors[0]?.message ?? 'unknown error'}`;
+    if (result.rawRecordsTruncated) {
+      job.message += ` Raw rows stored for reprocessing were truncated at ${MAX_RAW_ROWS_PER_IMPORT} of ${result.rawRecordsTotal ?? 0} rows.`;
+    }
     await job.save();
+    // Mark the stored RawRecords with their outcome (invalid / duplicate /
+    // valid) so the raw copy reflects what the import actually did.
+    await store.updateRawRecordStatuses({
+      invalidRows: result.errorReport?.rows ?? [],
+      duplicates: result.duplicates ?? [],
+    });
   }
 
   return { ...result, importJobId: job ? String(job._id) : null };
@@ -501,14 +647,60 @@ export async function listImportJobs(workspaceId, { status, kind, limit = 20 } =
 }
 
 /**
- * Reprocessing is NOT supported until a RawRecord model exists (see header).
- * This throws a clear error rather than pretending to reprocess.
+ * Reprocess a previously stored import from its RawRecords (pipeline
+ * stages 5-9 only — no file re-upload needed). Useful after fixing a
+ * column mapping or a validator bug: the stored verbatim rows are
+ * re-normalized, re-validated and re-deduped, and the DB upserts insert
+ * only rows that are not already there (an existing record is never
+ * overwritten). Returns inserted/skipped counts honestly.
+ * @param {string|ObjectId} importJobId
+ * @param {string|ObjectId} [workspaceId] scopes the lookup when given
  */
-export async function reprocessImport() {
-  throw new Error(
-    'Reprocessing requires a RawRecord model (raw records are not stored yet). ' +
-    'Re-upload the file to re-import it; invalid rows from the last import are listed on the ImportJob.',
-  );
+export async function reprocessImport(importJobId, workspaceId) {
+  if (!importJobId) throw new Error('reprocessImport requires an importJobId.');
+  const filter = { importJobId };
+  if (workspaceId) filter.workspaceId = workspaceId;
+  const rawRecords = await RawRecord.find(filter).sort({ rowNumber: 1 }).lean();
+  if (rawRecords.length === 0) {
+    throw new Error(
+      'No stored raw records found for this import job — re-upload the file to re-import it. ' +
+      '(Raw rows are stored for every import; this job predates raw storage, was a trends import, or its raw copy was truncated away.)',
+    );
+  }
+  const reportType = rawRecords[0].reportType;
+  if (!REPORT_TYPES.includes(reportType) && reportType !== 'expenses') {
+    throw new Error(`Stored raw records have unknown report type "${reportType}" — cannot reprocess.`);
+  }
+  const job = await ImportJob.findOne({ _id: importJobId, ...(workspaceId ? { workspaceId } : {}) });
+  const wsId = workspaceId ?? job?.workspaceId ?? rawRecords[0].workspaceId;
+  const store = createMongooseStore({ workspaceId: wsId, importJobId });
+  const pipeline = new ImportPipeline({ store });
+  const rawRows = rawRecords.map((r) => ({ ...(r.rawData ?? {}), __rowNumber: r.rowNumber }));
+  const result = await pipeline.reprocess({
+    importBatchId: String(importJobId),
+    reportType,
+    rawRows,
+    store,
+  });
+  const summary = {
+    importJobId: String(importJobId),
+    reportType,
+    rawRows: rawRecords.length,
+    insertedCount: result.insertedCount ?? 0,
+    skippedCount: result.skippedCount ?? 0,
+    invalidRows: result.validationReport?.invalid ?? 0,
+    status: 'completed',
+    message: `Reprocessed ${rawRecords.length} stored raw rows (${reportType}): ${result.insertedCount ?? 0} inserted, ${result.skippedCount ?? 0} skipped (${result.validationReport?.invalid ?? 0} invalid, rest duplicates / already in DB).`,
+  };
+  if (job) {
+    job.status = summary.invalidRows > 0 || summary.skippedCount > 0 ? 'partial' : 'completed';
+    job.importedRows = summary.insertedCount;
+    job.skippedRows = summary.skippedCount;
+    job.errorRows = summary.invalidRows;
+    job.message = summary.message;
+    await job.save();
+  }
+  return summary;
 }
 
 export default { createImport, previewImport, getImportJob, listImportJobs, reprocessImport, createMongooseStore, fxStore, normalizeMarketplace, normalizeFormat, REPORT_TYPE_TO_KIND };

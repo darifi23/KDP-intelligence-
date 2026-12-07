@@ -53,6 +53,11 @@ export function externalIdForRow(row, reportType) {
     return `${row.campaignId || row.campaignName || ''}|${row.adGroupId || row.adGroupName || ''}${marketplace}`;
   }
   if (reportType === 'trends') return row.term || '';
+  if (reportType === 'expenses') {
+    // Two different expenses on the same day are different facts: the id
+    // is category + description + amount (an expense has no ASIN).
+    return `expense|${String(row.category ?? '').toLowerCase()}|${String(row.description ?? '').toLowerCase()}|${row.amount ?? ''}`;
+  }
   return row.asin || row.campaignId || row.title || row.term || '';
 }
 

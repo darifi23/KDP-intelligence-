@@ -3,6 +3,7 @@ import RoyaltyRecord from '../models/RoyaltyRecord.js';
 import KenpRecord from '../models/KenpRecord.js';
 import { parsePagination, buildMeta, parseDateRange } from '../utils/pagination.js';
 import { fromDecimal128, round2 } from '../utils/money.js';
+import { computeRoyaltyTotals } from '../utils/royaltyTotals.js';
 
 function baseFilter(workspaceId, query = {}) {
   const f = { workspaceId };
@@ -32,9 +33,16 @@ export async function salesSummary(workspaceId, query = {}) {
   ]);
   const units = sales.reduce((a, r) => a + (r.units ?? 0), 0);
   const revenue = sumField(sales, 'grossRevenue');
-  const royaltyTotal = round2(sumField(royalties, 'royalty') + sumField(sales, 'royalty')) ?? 0;
-  const estimatedRoyalties = sumField(royalties.filter((r) => r.status === 'estimated'), 'royalty');
-  const finalizedRoyalties = sumField(royalties.filter((r) => r.status === 'finalized'), 'royalty');
+  // Royalty double-counting rule (see utils/royaltyTotals.js): when a
+  // RoyaltyRecord exists for a (book, marketplace, month), it wins and the
+  // SalesRecord.royalty for that book/marketplace/month is NOT also added.
+  const royaltyTotals = computeRoyaltyTotals(
+    sales.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0 })),
+    royalties.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0, status: r.status })),
+  );
+  const royaltyTotal = royaltyTotals.total;
+  const estimatedRoyalties = royaltyTotals.estimatedRoyaltyTotal;
+  const finalizedRoyalties = royaltyTotals.finalizedTotal;
   const kenpPages = kenp.reduce((a, r) => a + (r.kenpPages ?? 0), 0);
   const byFormat = {};
   for (const r of sales) {
@@ -50,7 +58,7 @@ export async function salesSummary(workspaceId, query = {}) {
     byMarketplace[m].units += r.units ?? 0;
     byMarketplace[m].revenue = round2((byMarketplace[m].revenue ?? 0) + (fromDecimal128(r.grossRevenue) ?? 0));
   }
-  return { units, revenue, royaltyTotal, estimatedRoyalties, finalizedRoyalties, kenpPages, byMarketplace, byFormat: Object.values(byFormat), recordCount: sales.length, orders: null };
+  return { units, revenue, royaltyTotal, estimatedRoyalties, finalizedRoyalties, salesEstimatedRoyalties: royaltyTotals.salesEstimatedTotal, salesSupersededRoyalties: royaltyTotals.salesSupersededTotal, kenpPages, byMarketplace, byFormat: Object.values(byFormat), recordCount: sales.length, orders: null };
 }
 export async function listRoyalties(workspaceId, query = {}) {
   const { page, limit, skip } = parsePagination(query);

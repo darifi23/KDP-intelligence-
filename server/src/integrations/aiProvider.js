@@ -41,6 +41,17 @@ export class AiProvider extends BaseAdapter {
     return this.env('AI_MODEL', 'gpt-4o-mini');
   }
 
+  /** Request timeout in ms (env AI_TIMEOUT_MS, default 30s). */
+  get timeoutMs() {
+    const n = Number(this.env('AI_TIMEOUT_MS', '30000'));
+    return Number.isFinite(n) && n > 0 ? n : 30000;
+  }
+
+  /** Provider label recorded on insights (env AI_PROVIDER, default 'openai'). */
+  get providerLabel() {
+    return this.env('AI_PROVIDER', 'openai');
+  }
+
   async getStatus() {
     if (!this.configured) {
       return {
@@ -96,6 +107,9 @@ export class AiProvider extends BaseAdapter {
     };
     if (jsonMode) body.response_format = { type: 'json_object' };
     let res;
+    // Hard timeout: a hung provider must never hang an analysis request.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     try {
       res = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
@@ -104,9 +118,15 @@ export class AiProvider extends BaseAdapter {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
     } catch (err) {
+      if (err?.name === 'AbortError') {
+        throw new SyncError(this.id, `AI provider request timed out after ${this.timeoutMs}ms.`, { retryable: true, cause: err });
+      }
       throw new SyncError(this.id, `AI provider request failed: ${err.message}`, { retryable: true, cause: err });
+    } finally {
+      clearTimeout(timer);
     }
     if (res.status === 429) throw new SyncError(this.id, 'AI provider rate limit (429). Back off and retry later.', { retryable: true });
     if (res.status === 401 || res.status === 403) {

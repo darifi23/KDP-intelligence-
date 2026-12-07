@@ -80,7 +80,91 @@ Fixed the mismatches the three parallel build streams left behind:
 9. Added `server/tests/api-smoke.test.js` and `server/scripts/e2e-smoke.mjs`
    (in-memory MongoDB end-to-end).
 
+### 2026-12-07 — Phases 5–7 (market intelligence + AI/automation + testing/deployment)
+
+**Phase 5 — Market intelligence (complete).** Trend model expanded to the
+full master-prompt field set (topic, description, country, category, source,
+sourceUrl, collectionDate, historicalInterest, growthRate, direction,
+seasonality, publishingRelevance, competitionIndicators, aiOpportunityScore
++ scoreExplanation, with `name`/`score` kept as mirrored aliases). New
+`KeywordDailyMetric` model (unique workspace+keyword+marketplace+date) with
+`GET /research/keywords/:id/history` and `POST /research/keywords/:id/daily-metrics`.
+New `POST /trends/sync` (google-trends | reddit): one live fetch, then
+stores Trend + snapshots; Google Trends fetch is env-gated
+(`GOOGLE_TRENDS_ENABLED=true`) and experimental — the endpoint is
+undocumented and may 429/block, reported honestly, never fabricated.
+Reddit engagement is stored as competition indicators only, never as a
+demand estimate or opportunity score. 21 scorer/model/adapter tests.
+
+**Phase 6 — AI & automation (complete).** LLM layer wired: when an LLM
+provider is configured (`AI_PROVIDER`/`AI_API_KEY`, 30 s timeout via
+`AI_TIMEOUT_MS`), the analyst calls it for prose on top of the deterministic
+analysis; every insight records `mode: 'llm' | 'deterministic'` + provider,
+and falls back honestly when not configured. Scheduler: Mongo-backed
+overlap lock (per-workspace, stale-lock reaping), retry with backoff and
+`retryCount`/`lastError` on jobs, `bootAutomation()` wired into
+`src/index.js` after `connectDB()` (guarded, never crashes boot).
+Fixes: (1) royalty double-count — `server/src/utils/royaltyTotals.js` is the
+single rule: per book + marketplace + calendar month, a `RoyaltyRecord`
+wins and `SalesRecord.royalty` is superseded; without one, sales royalty
+counts as an estimate; applied in dashboard, sales, finance and AI
+aggregates. (2) `RawRecord` model — every import stores verbatim rows
+(capped at 10,000), `POST /imports/:id/reprocess` re-runs normalization/
+dedupe from them. (3) FX: Frankfurter tries `.dev` then `.app`, then ECB;
+sync stores only fresh rates and throws (job fails) when 0 are stored —
+stale rates are never silently served. (4) Expense CSV import is real
+(date/category/description/amount/currency; invalid rows reported).
+(5) Password reset is real and token-based: SHA-256-hashed token + 1 h
+expiry, single-use, generic message either way; dev-only reset URL in
+non-production (no email provider yet, so production delivery needs one).
+Client: new `/reset-password` page, wired as a lazy route.
+
+**Phase 7 — Testing & deployment (complete).** DB-backed tests added
+(`tests/db.test.js`, 14 tests: sales/royalty totals, ACOS/ROAS, import
+dedupe, workspace isolation, auth hashing/login) and reprocess tests
+(`tests/reprocess.test.js`, 2 tests). Client code-split: all pages lazy
+(`React.lazy` + Suspense), vendor manualChunks — entry JS 32.72 kB
+(was 868.27 kB), recharts chunk 424.68 kB loads only on chart pages.
+`.env.example` files list every variable the app reads (incl.
+`AI_TIMEOUT_MS`, `AI_ENABLED`, Ads + Trends vars; JWT_SECRET min 32 chars
+per `env.js`). `docs/deployment.md` rewritten as a complete checklist:
+Waha's **existing** Atlas cluster first (connection string is NOT in the
+repo — it goes into the backend host's env vars), Vercel frontend
+(root `client/`, `VITE_API_URL`), Render/Railway backend, env placement,
+first-run verification, rollback/rotate-secrets.
+
+**Coordinator integration fixes (2026-12-07).** Wired the two new models
+into `models/index.js` (now 31 collections), `bootAutomation()` into
+`src/index.js`, and the `/reset-password` lazy route into `App.jsx`.
+Fixed two failing tests the workers left behind: the scorer test expected
+grade `strong` for a 74.0 score (threshold is ≥ 75 — input corrected to
+score 75.5), and the FX test asserted the *first* warn call carried the
+"0 fresh rates" message (per-pair fallback warns come first — now checks
+any warn call). **Found and fixed a real bug by live smoke-testing:**
+`pipeline.reprocess()` threw unless the store had `loadRawRecords()`,
+which the Mongoose store never implemented — every reprocess failed with
+a 500. Fixed the guard (rows passed in are used directly) and added
+`loadRawRecords()` to the store; also fixed reprocess's `skippedCount`
+to include DB-level upsert skips (was 0 inserted + 0 skipped for an
+already-imported file). Verified by HTTP: reprocess returns
+`{ insertedCount: 0, skippedCount: 1 }` for an already-imported row.
+Also fixed the stale `KeywordDailyMetric` gap note in
+`importService.js` and updated `docs/database.md` / `docs/api.md` /
+`IMPLEMENTATION_PLAN.md` / `README.md` (31 collections, reset + reprocess
+routes, royalty rule, AI mode).
+
 ## Verification (commands run 2026-12-07, all in this directory)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Server tests (final) | `cd server && npx vitest run` | **62/62 pass** (7 files: analytics 11, importValidation 4, api-smoke 4, trends 21, fxAdapter 6, db 14, reprocess 2) |
+| E2E smoke (in-memory Mongo) | `cd server && node scripts/e2e-smoke.mjs` | **9/9 PASS** — same flow as before (register, sales+ads imports, overview 17 units, ACOS 42.86 / ROAS 2.33, AI analyze 2 recommendations, Ads sync fails honestly, duplicate import skipped) |
+| Password-reset smoke | temp script (removed after run) | **9/9 PASS** — forgot-password generic message, unknown email reveals nothing, bad token rejected, valid token resets, token single-use, new password logs in, old password fails |
+| Reprocess smoke (HTTP) | temp script (removed after run) | **2/2 PASS** — import 1 row, `POST /imports/:id/reprocess` → `{ insertedCount: 0, skippedCount: 1 }` |
+| Client build | `cd client && npm run build` | **Succeeds** in ~11 s; entry `index` 32.72 kB (was 868.27 kB), `vendor-charts` 424.68 kB lazy; no warnings |
+| Syntax | `node --check` on changed server files | All pass. |
+
+### Earlier runs (Phases 0–4, 2026-12-07 — superseded by the final run above)
 
 | Check | Command | Result |
 | --- | --- | --- |
@@ -93,42 +177,45 @@ Fixed the mismatches the three parallel build streams left behind:
 | Syntax | `node --check` on every `server/src/**/*.js` | All pass. (`.jsx` files are not `node --check`-able; they are covered by the Vite build.) |
 | Secrets scan | grep for keys/`.env`/private keys | None. Only test-only `password123` in `server/scripts/e2e-smoke.mjs` (test fixture, in-memory DB only). |
 
-## Known limitations / pending work
+## Known limitations / pending work (after Phases 5–7)
 
-1. **No production deployment yet** — needs Vercel + Node host + Atlas
-   (see `docs/deployment.md`); no MongoDB was available in the build
-   environment, so verification used mongodb-memory-server (devDependency).
-2. **Cross-report royalty double-count** — importing both a sales report and
-   a monthly royalty report for the same period counts those royalties twice
-   in totals (dedupe is per-collection). Users should import one authoritative
-   royalty source per period, or totals should prefer RoyaltyRecord when
-   present (future fix).
-3. **No `RawRecord` model** — `reprocessImport()` throws a clear error;
-   invalid rows kept (capped at 50) in `ImportJob.errors`.
-4. **No `KeywordDailyMetric` model** — keyword daily metrics aggregate to
-   campaign-day grain; analyst reports DATA INSUFFICIENT for keyword questions.
-5. **FX sync** completed with 0 records in e2e (Frankfurter returned 404,
-   ECB fallback attempted); FX rate persistence is unverified against a live
-   source.
-6. **Trend model is a subset** of the prompt's field list (no description,
-   country, sourceUrl, growth history); live trend/Reddit fetching is
-   env-gated and untested against live sources.
-7. **Scheduler is single-instance** (in-process overlap lock only);
-   automation starts on demand via `/automation/sync`, not per-workspace at boot.
-8. **Password reset** returns 501 (no email provider configured).
-9. **Expense report files** have no parser — recorded as queued with an
-   honest message; expenses are entered manually in Finance.
-10. **Client bundle** 868 KB JS — code-splitting recommended before production.
-11. **No DB-backed tests in the default suite** — `npm test` is 19 fast tests;
-    the live-DB e2e is `node scripts/e2e-smoke.mjs` (downloads a MongoDB
-    binary on first run).
+1. **No production deployment yet** — needs Vercel + Node host + Waha's
+   existing Atlas cluster (see `docs/deployment.md`); verification used
+   mongodb-memory-server (devDependency).
+2. **No live verification against real external sources** — Google Trends
+   live fetch is experimental (undocumented endpoint, may 429/block);
+   FX Frankfurter hosts 404'd via the text-fetch proxy (fallback chain
+   proven only with mocked fetch); Amazon Ads API needs registration/
+   approval and credentials. All report honest status/errors, never
+   invented data.
+3. **Password reset delivery:** token flow is implemented and tested, but
+   with no email provider a production user cannot receive the reset link.
+4. **Scheduler is single-instance for timers** (one process runs the
+   ticks); the Mongo lock only guarantees a schedule never overlaps
+   itself, across processes.
+5. **RawRecord cap:** imports over 10,000 rows store only the first
+   10,000 raw rows (noted on the ImportJob); reprocessing such a file
+   misses tail rows.
+6. **Per-keyword ad performance:** `KeywordDailyMetric` holds research
+   demand/competition, not ad spend/clicks/orders — ads-keyword imports
+   still aggregate to campaign-day grain in `AdDailyMetric`.
+7. **Expense re-import dedupe** relies on a Decimal128 equality match in
+   the upsert filter (no unique index on `Expense`).
+8. **Client bundle:** entry is now 32.7 kB, but the recharts vendor chunk
+   is 424.68 kB and loads on first chart-page visit.
 
 ## Pre-push checklist (for the parent agent)
 
-- [x] 174 files, 1.3 MB total (incl. both `package-lock.json` files) — well
-      under the 16 MiB / 2000-file limits.
-- [x] No `node_modules/`, no `dist/`, no `.env` in the tree.
+- [x] 183 files, 1.4 MB total (incl. both `package-lock.json` files) — well
+      under the 16 MiB / 2000-file limits. (Was 175 files at the Phase 0–4
+      push; +8 new files in Phases 5–7: KeywordDailyMetric, RawRecord,
+      royaltyTotals, ResetPassword page, trends/fxAdapter/db/reprocess tests.)
+- [x] No `node_modules/`, no `dist/`, no `.env` in the tree (removed after
+      the final verification runs).
 - [x] `.gitignore` covers `node_modules/`, `dist/`, `.env`.
-- [x] No secrets in the tree.
-- [x] Directory is **not** a git checkout — parent must `git init` / add the
-      remote `darifi23/KDP-intelligence-` and push to `main`.
+- [x] No secrets in the tree (scanned 2026-12-07 after Phases 5–7).
+- [x] Directory is **not** a git checkout — parent pushes via the GitHub
+      snapshot flow using the existing sync record
+      (`~/workspace/kdp-intelligence.muse-github-snapshot-sync.json`,
+      last commit 701fd59d83650d653a40264c4da934b0b6b2694f); the new/changed
+      files must be re-selected for the next snapshot.

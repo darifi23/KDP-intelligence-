@@ -13,9 +13,12 @@ import { parsePagination, buildMeta } from '../utils/pagination.js';
 const router = express.Router();
 router.use(requireAuth, workspaceScope);
 
-// POST /ai/analyze — delegates to src/ai/ (owned by the AI agent).
-// Until that agent implements it, and until the workspace has data, this
-// honestly returns insufficient-data instead of inventing an analysis.
+// GET /ai/insights and /ai/recommendations return stored AiInsight
+// documents, each carrying `mode` ('llm' | 'deterministic') and `provider`
+// so the UI can show honestly whether an LLM wrote the prose.
+// POST /ai/analyze runs the deterministic analyst over real workspace data
+// and, when an LLM provider is configured, adds LLM prose on top;
+// without a configured provider it falls back to deterministic analysis.
 router.get('/recommendations', asyncHandler(async (req, res) => {
   const [salesCount, adCount] = await Promise.all([
     SalesRecord.countDocuments({ workspaceId: req.workspaceId }),
@@ -33,6 +36,11 @@ router.get('/recommendations', asyncHandler(async (req, res) => {
     impact: i.data?.expectedImpact || null, expectedImpact: i.data?.expectedImpact || null,
     timePeriod: i.data?.timePeriod || null, sources: i.data?.sources || [],
     supportingData: i.data?.supportingData || null, createdAt: i.createdAt,
+    // Which mode produced this insight: 'llm' (configured LLM wrote the
+    // prose over the deterministic analysis) or 'deterministic' (rule-based
+    // only — no LLM configured or the LLM call failed). `provider` is the
+    // LLM provider label when mode is 'llm', otherwise null.
+    mode: i.mode || 'deterministic', provider: i.provider || null, model: i.model || null,
   }));
   return sendSuccess(res, { recommendations, hasData, insufficientData: !hasData && recommendations.length === 0, count: total }, 200, buildMeta({ page, limit, total }));
 }));

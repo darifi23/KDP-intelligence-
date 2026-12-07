@@ -142,6 +142,22 @@ export function validateRow(mappedRow, reportType, options = {}) {
     else errors.push({ field: 'currency', code: ERROR_CODES.INVALID_CURRENCY, message: `Unrecognized currency "${value.currency}".` });
   }
 
+  // Expense rows: the category must match the Expense model enum, or the
+  // row is invalid and reported on the ImportJob (never silently stored
+  // under a wrong category).
+  if (reportType === 'expenses' && value.category) {
+    const allowed = ['ads', 'cover', 'editing', 'formatting', 'tools', 'tax', 'other'];
+    const cat = String(value.category).toLowerCase();
+    if (!allowed.includes(cat)) {
+      errors.push({ field: 'category', code: ERROR_CODES.UNKNOWN_VALUE, message: `Unknown expense category "${value.category}". Allowed: ${allowed.join(', ')}.` });
+    } else {
+      value.category = cat;
+    }
+  }
+  if (reportType === 'expenses' && value.amount != null && value.amount < 0) {
+    errors.push({ field: 'amount', code: ERROR_CODES.OUT_OF_RANGE, message: 'Expense amount cannot be negative.' });
+  }
+
   return { valid: errors.length === 0, value, errors };
 }
 

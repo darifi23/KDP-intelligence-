@@ -95,10 +95,12 @@ that workspace and is never mixed with real data.
   CAPTCHA/rate-limit/ToS bypass — ever.
 - Amazon Ads API needs registration/approval; until then Ads analysis
   only sees imported Ads CSV/XLSX reports.
-- Keyword-level daily metrics are not persisted (no `KeywordDailyMetric`
-  model; see `services/importService.js` known gap), so the
-  "keywords with clicks but no orders" answer is `DATA INSUFFICIENT`
-  until that model exists. Search-term metrics do persist.
+- Keyword-level daily metrics now persist (`KeywordDailyMetric`, one row
+  per keyword + marketplace + calendar day; upserted by
+  `services/keywordsService.js:recordKeywordDailyMetric`, read back via
+  `getKeywordHistory` / `GET /research/keywords/:id/history`). The
+  "keywords with clicks but no orders" answer still needs ad-side keyword
+  metrics to be joined to it — the model alone does not prove orders.
 - Trend interest is a demand signal, not a sales promise — the analyst
   says so in its reasoning and gives trend recommendations `low`
   confidence.

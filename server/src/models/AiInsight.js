@@ -11,6 +11,13 @@ const aiInsightSchema = new Schema({
   relatedCampaignId: { type: Schema.Types.ObjectId, ref: 'Campaign' },
   data: { type: Schema.Types.Mixed, default: {} },
   model: { type: String, trim: true },
+  // Which analysis mode produced this insight. 'llm' = the configured LLM
+  // (see integrations/aiProvider.js) wrote the prose on top of the
+  // deterministic analyst; 'deterministic' = rule-based analyst only
+  // (no LLM configured, or the LLM call failed and we fell back honestly).
+  mode: { type: String, enum: ['llm', 'deterministic'], default: 'deterministic', index: true },
+  // LLM provider label (e.g. 'openai', 'anthropic') — only set when mode is 'llm'.
+  provider: { type: String, trim: true },
 }, { timestamps: true });
 aiInsightSchema.index({ workspaceId: 1, status: 1, createdAt: -1 });
 export default mongoose.model('AiInsight', aiInsightSchema);

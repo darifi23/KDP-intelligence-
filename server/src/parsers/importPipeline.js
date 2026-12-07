@@ -154,6 +154,33 @@ export class ImportPipeline {
       }
       result.source = result.source ?? sourceForReportType(result.reportType);
 
+      // --- Stage 4: Raw — persist the verbatim rows -----------------------
+      // The store keeps the raw rows (capped at 10,000 per import) so the
+      // import can be reprocessed later without re-uploading the file
+      // (see services/importService.js `reprocessImport()`). Dry runs and
+      // stores without saveRawRecords() skip this; the import still works.
+      if (!result.dryRun && this.store?.saveRawRecords) {
+        try {
+          const saved = await this.store.saveRawRecords({
+            importBatchId,
+            reportType: result.reportType,
+            sourceFileName,
+            rows: parsed.rows,
+          });
+          result.rawRecordsStored = saved?.stored ?? 0;
+          result.rawRecordsTruncated = saved?.truncated ?? false;
+          result.rawRecordsTotal = saved?.total ?? parsed.rowCount;
+        } catch (err) {
+          // Raw storage is traceability, not the import itself: log and
+          // continue, but say so honestly on the result.
+          this.logger.warn?.(`[importPipeline] raw records could not be stored for batch ${importBatchId}: ${err.message}`);
+          result.rawRecordsStored = 0;
+          result.rawRecordsTruncated = false;
+          result.rawRecordsTotal = parsed.rowCount;
+          result.errors.push({ code: 'RAW_STORE_FAILED', message: `Raw rows were not stored (${err.message}); reprocessing this import will not be possible.` });
+        }
+      }
+
       // --- Stage 4-6: Raw -> column map -> normalize + validate ----------
       const columnMap = buildColumnMap(result.reportType, parsed.headers);
       result.columnMap = columnMap;
@@ -257,10 +284,15 @@ export class ImportPipeline {
    * column mapping or a validator bug.
    */
   async reprocess({ importBatchId, reportType, rawRows, store = this.store }) {
-    if (!store?.loadRawRecords) {
-      throw new Error('Reprocessing requires a store with loadRawRecords(). See parsers/README.md.');
+    // Raw rows may be passed in directly (importService loads them from
+    // RawRecord) or loaded from the store by batch id. Only require a
+    // loadRawRecords() store method when no rows were supplied — the
+    // previous guard threw even with rows in hand, which made every
+    // reprocess fail.
+    const raw = rawRows ?? (store?.loadRawRecords ? await store.loadRawRecords(importBatchId) : null);
+    if (!raw || raw.length === 0) {
+      throw new Error('No stored raw rows found for this import batch — re-upload the file to re-import it.');
     }
-    const raw = rawRows ?? await store.loadRawRecords(importBatchId);
     const columnMap = buildColumnMap(reportType, Object.keys(raw[0] ?? {}));
     const mapped = raw.map((row) => mapRow(columnMap, row));
     const validation = validateRows(mapped, reportType, { required: REPORT_MAPPINGS[reportType].required });
@@ -279,12 +311,17 @@ export class ImportPipeline {
       duplicates: deduped.duplicates,
       columnMap,
     });
+    // Rows the DB already had (unique-index upsert matched an existing
+    // record) count as skipped too — otherwise a reprocess of an already
+    // imported file would report 0 inserted AND 0 skipped, as if the
+    // rows had vanished.
+    const dbSkipped = inserted?.skippedExisting ?? 0;
     return {
       importBatchId,
       status: 'completed',
       validationReport: validation.summary,
       insertedCount: inserted?.insertedCount ?? enriched.length,
-      skippedCount: deduped.duplicates.length + validation.invalid.length,
+      skippedCount: deduped.duplicates.length + validation.invalid.length + dbSkipped,
     };
   }
 

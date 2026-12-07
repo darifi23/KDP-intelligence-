@@ -28,5 +28,12 @@ router.put('/competitors/:id', asyncHandler(async (req, res) => sendSuccess(res,
 router.delete('/competitors/:id', asyncHandler(async (req, res) => { await competitorsService.deleteCompetitor(req.workspaceId, req.params.id); return sendSuccess(res, { deleted: true }); }));
 router.post('/keywords', validate(z.object({ keyword: z.string().optional(), text: z.string().optional(), searchVolume: z.number().optional(), competition: z.string().optional(), marketplace: z.string().optional() })), asyncHandler(async (req, res) => sendSuccess(res, await keywordsService.createKeyword(req.workspaceId, req.body), 201)));
 router.get('/keywords/:id', asyncHandler(async (req, res) => sendSuccess(res, await keywordsService.getKeyword(req.workspaceId, req.params.id))));
+router.get('/keywords/:id/history', asyncHandler(async (req, res) => sendSuccess(res, await keywordsService.getKeywordHistory(req.workspaceId, { keywordId: req.params.id, marketplace: req.query.marketplace, from: req.query.from || req.query.startDate, to: req.query.to || req.query.endDate }))));
+// Record (upsert) one day of metrics for a keyword: same keyword +
+// marketplace + calendar day updates the existing row, never duplicates.
+router.post('/keywords/:id/daily-metrics', validate(z.object({ date: z.string().optional(), demandEstimate: z.number().min(0).optional(), competition: z.enum(['low', 'medium', 'high', 'unknown']).optional(), trendDirection: z.enum(['rising', 'declining', 'stable']).optional(), source: z.enum(['amazon', 'google-trends', 'reddit', 'manual', 'ai', 'import']).optional(), confidence: z.enum(['high', 'medium', 'low']).optional() })), asyncHandler(async (req, res) => {
+  const keyword = await keywordsService.getKeyword(req.workspaceId, req.params.id);
+  return sendSuccess(res, await keywordsService.recordKeywordDailyMetric(req.workspaceId, { keyword: keyword.text, marketplace: keyword.marketplace, ...req.body }), 201);
+}));
 router.delete('/keywords/:id', asyncHandler(async (req, res) => { await keywordsService.deleteKeyword(req.workspaceId, req.params.id); return sendSuccess(res, { deleted: true }); }));
 export default router;

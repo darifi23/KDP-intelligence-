@@ -16,6 +16,7 @@
 import { BaseAdapter, SyncError } from './baseAdapter.js';
 
 const DEFAULT_UA = 'KDP-Intelligence/1.0 (market research; contact via app settings)';
+const FETCH_TIMEOUT_MS = 15000;
 
 export class RedditAdapter extends BaseAdapter {
   constructor(options = {}) {
@@ -42,9 +43,18 @@ export class RedditAdapter extends BaseAdapter {
 
   async #getJson(url) {
     if (!this.enabled) throw new SyncError(this.id, 'Reddit adapter is disabled (REDDIT_ENABLED=false).', { retryable: false });
-    const res = await fetch(url, {
-      headers: { 'User-Agent': this.env('REDDIT_USER_AGENT', DEFAULT_UA), Accept: 'application/json' },
-    });
+    let res;
+    try {
+      res = await fetch(url, {
+        headers: { 'User-Agent': this.env('REDDIT_USER_AGENT', DEFAULT_UA), Accept: 'application/json' },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+        throw new SyncError(this.id, `Reddit request timed out after ${FETCH_TIMEOUT_MS / 1000}s.`, { retryable: true });
+      }
+      throw new SyncError(this.id, `Reddit request failed: ${err.message}`, { retryable: true, cause: err });
+    }
     if (res.status === 429) throw new SyncError(this.id, 'Reddit rate limit (429). Back off and retry later.', { retryable: true });
     if (!res.ok) throw new SyncError(this.id, `Reddit request failed: HTTP ${res.status}`, { retryable: res.status >= 500 });
     return res.json();

@@ -1,23 +1,45 @@
+import { Suspense, lazy } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './contexts/AuthContext'
 import { Layout } from './components/Layout'
 import { Skeleton } from './components/ui/Skeleton'
+// Login/Register stay eager: they are the entry point for logged-out users
+// and are small, so lazy-loading them would only delay first paint.
+// Every other page is lazy-loaded — see the chunks in dist/ after build.
 import Login from './pages/Login'
 import Register from './pages/Register'
-import Dashboard from './pages/Dashboard'
-import Sales from './pages/Sales'
-import Advertising from './pages/Advertising'
-import Trends from './pages/Trends'
-import Keywords from './pages/Keywords'
-import Research from './pages/Research'
-import Competitors from './pages/Competitors'
-import Books from './pages/Books'
-import BookDetail from './pages/BookDetail'
-import Finance from './pages/Finance'
-import AiAnalyst from './pages/AiAnalyst'
-import Automation from './pages/Automation'
-import Imports from './pages/Imports'
-import Settings from './pages/Settings'
+
+const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Sales = lazy(() => import('./pages/Sales'))
+const Advertising = lazy(() => import('./pages/Advertising'))
+const Trends = lazy(() => import('./pages/Trends'))
+const Keywords = lazy(() => import('./pages/Keywords'))
+const Research = lazy(() => import('./pages/Research'))
+const Competitors = lazy(() => import('./pages/Competitors'))
+const Books = lazy(() => import('./pages/Books'))
+const BookDetail = lazy(() => import('./pages/BookDetail'))
+const Finance = lazy(() => import('./pages/Finance'))
+const AiAnalyst = lazy(() => import('./pages/AiAnalyst'))
+const Automation = lazy(() => import('./pages/Automation'))
+const Imports = lazy(() => import('./pages/Imports'))
+const Settings = lazy(() => import('./pages/Settings'))
+const ResetPassword = lazy(() => import('./pages/ResetPassword'))
+
+// Shown while a lazy page chunk loads (first visit to that route).
+function PageFallback() {
+  return (
+    <div className="space-y-4 p-6" aria-label="Loading page">
+      <Skeleton className="h-8 w-56" />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Skeleton className="h-24" />
+        <Skeleton className="h-24" />
+        <Skeleton className="h-24" />
+        <Skeleton className="h-24" />
+      </div>
+      <Skeleton className="h-64 w-full" />
+    </div>
+  )
+}
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth()
@@ -47,47 +69,57 @@ function PublicRoute({ children }) {
 
 export default function App() {
   return (
-    <Routes>
-      <Route
-        path="/login"
-        element={
-          <PublicRoute>
-            <Login />
-          </PublicRoute>
-        }
-      />
-      <Route
-        path="/register"
-        element={
-          <PublicRoute>
-            <Register />
-          </PublicRoute>
-        }
-      />
-      <Route
-        element={
-          <ProtectedRoute>
-            <Layout />
-          </ProtectedRoute>
-        }
-      >
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/sales" element={<Sales />} />
-        <Route path="/advertising" element={<Advertising />} />
-        <Route path="/trends" element={<Trends />} />
-        <Route path="/keywords" element={<Keywords />} />
-        <Route path="/research" element={<Research />} />
-        <Route path="/competitors" element={<Competitors />} />
-        <Route path="/books" element={<Books />} />
-        <Route path="/books/:id" element={<BookDetail />} />
-        <Route path="/finance" element={<Finance />} />
-        <Route path="/ai-analyst" element={<AiAnalyst />} />
-        <Route path="/automation" element={<Automation />} />
-        <Route path="/imports" element={<Imports />} />
-        <Route path="/settings" element={<Settings />} />
-      </Route>
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
-    </Routes>
+    <Suspense fallback={<PageFallback />}>
+      <Routes>
+        <Route
+          path="/login"
+          element={
+            <PublicRoute>
+              <Login />
+            </PublicRoute>
+          }
+        />
+        <Route
+          path="/register"
+          element={
+            <PublicRoute>
+              <Register />
+            </PublicRoute>
+          }
+        />
+        <Route
+          path="/reset-password"
+          element={
+            <PublicRoute>
+              <ResetPassword />
+            </PublicRoute>
+          }
+        />
+        <Route
+          element={
+            <ProtectedRoute>
+              <Layout />
+            </ProtectedRoute>
+          }
+        >
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+          <Route path="/sales" element={<Sales />} />
+          <Route path="/advertising" element={<Advertising />} />
+          <Route path="/trends" element={<Trends />} />
+          <Route path="/keywords" element={<Keywords />} />
+          <Route path="/research" element={<Research />} />
+          <Route path="/competitors" element={<Competitors />} />
+          <Route path="/books" element={<Books />} />
+          <Route path="/books/:id" element={<BookDetail />} />
+          <Route path="/finance" element={<Finance />} />
+          <Route path="/ai-analyst" element={<AiAnalyst />} />
+          <Route path="/automation" element={<Automation />} />
+          <Route path="/imports" element={<Imports />} />
+          <Route path="/settings" element={<Settings />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      </Routes>
+    </Suspense>
   )
 }

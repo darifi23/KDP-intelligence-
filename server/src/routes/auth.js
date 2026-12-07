@@ -11,6 +11,8 @@ import * as authService from '../services/authService.js';
 const router = express.Router();
 const registerSchema = z.object({ name: z.string().min(1).max(120), email: z.string().email(), password: z.string().min(8).max(128), workspaceName: z.string().max(120).optional() });
 const loginSchema = z.object({ email: z.string().email(), password: z.string().min(1) });
+const forgotSchema = z.object({ email: z.string().email() });
+const resetSchema = z.object({ token: z.string().min(1), newPassword: z.string().min(8).max(128) });
 
 router.post('/register', authLimiter, validate(registerSchema), asyncHandler(async (req, res) => {
   const result = await authService.register(req.body);
@@ -26,9 +28,17 @@ router.post('/logout', requireAuth, asyncHandler(async (req, res) => {
   res.clearCookie('kdp_token', { ...authCookieOptions(), maxAge: 0 });
   return sendSuccess(res, { loggedOut: true });
 }));
-router.post('/forgot-password', authLimiter, asyncHandler(async (_req, res) => {
-  // No email provider is configured in this release, so password reset is not available yet.
-  return res.status(501).json({ success: false, data: null, meta: null, error: { message: 'Password reset is not configured yet — no email provider is set up. Contact the workspace owner to reset your password.', code: 'NOT_CONFIGURED' } });
+router.post('/forgot-password', authLimiter, validate(forgotSchema), asyncHandler(async (req, res) => {
+  // Real token-based reset (see services/authService.js forgotPassword):
+  // always returns the same generic message, never reveals whether the
+  // email exists. No email provider is configured, so in non-production
+  // only the reset URL is also returned (dev-only, clearly labelled).
+  const result = await authService.forgotPassword(req.body.email);
+  return sendSuccess(res, result);
+}));
+router.post('/reset-password', authLimiter, validate(resetSchema), asyncHandler(async (req, res) => {
+  const result = await authService.resetPassword(req.body);
+  return sendSuccess(res, result);
 }));
 router.get('/me', requireAuth, asyncHandler(async (req, res) => {
   const result = await authService.getMe(req.user.id);

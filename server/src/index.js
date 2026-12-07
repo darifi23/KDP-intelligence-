@@ -1,10 +1,15 @@
 import { env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { createApp } from './app.js';
+import { bootAutomation } from './services/automationService.js';
 import logger from './utils/logger.js';
 
 async function main() {
   await connectDB();
+  // Start scheduled automation (once per process; skipped with a warning
+  // when Mongo is unavailable — on-demand sync still works). A failure
+  // here must never prevent the API from starting.
+  try { await bootAutomation(); } catch (err) { logger.warn(`[automation] bootAutomation failed (on-demand sync still available): ${err.message}`); }
   const app = createApp();
   const server = app.listen(env.PORT, () => {
     logger.info(`KDP Intelligence API listening on port ${env.PORT} (${env.NODE_ENV})`);

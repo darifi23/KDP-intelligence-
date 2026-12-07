@@ -8,10 +8,17 @@
  * routes can list job history and the failed-job monitor can alert.
  *
  * Honest limitations:
- *  - Single-instance only. Overlap protection is an in-process flag; two
- *    server processes would both run the same schedule. For multi-instance
- *    deployments, add a distributed lock (e.g. a `SchedulerLock` collection
- *    with a TTL index and atomic findOneAndUpdate) before scaling out.
+ *  - Single-instance only for the TIMERS (one process runs the ticks).
+ *    OVERLAP protection, however, is Mongo-backed, not just in-process:
+ *    a run claims a lock by inserting its SyncJob document with
+ *    `lockOwner`/`lockExpiresAt` set; a partial unique index on
+ *    (workspaceId, meta.schedule) while status='running' makes that claim
+ *    atomic, so a second server process that tries to run the same
+ *    schedule gets a duplicate-key error and skips instead of double
+ *    running. Stale locks (a crashed run) expire via lockExpiresAt and
+ *    are reaped before the next claim. This is not a full distributed
+ *    scheduler — two processes still each run their own timers — but a
+ *    schedule can never overlap itself, in-process or across processes.
  *  - Schedules themselves live in code/config (see automationService.js),
  *    not in Mongo — the persisted part is the run history. Restarting the
  *    server re-registers the same schedules.
@@ -25,6 +32,10 @@
  */
 
 import logger from '../utils/logger.js';
+import { randomUUID } from 'node:crypto';
+
+/** Lock TTL: long enough for any real run, short enough that a crashed run unblocks. */
+const LOCK_TTL_MS = 30 * 60 * 1000;
 
 async function loadSyncJobModel() {
   try {
@@ -94,6 +105,8 @@ export class Scheduler {
     this.logger = log;
     this.schedules = new Map(); // name -> { ...def, timer, running, nextRunAt, lastRun }
     this.started = false;
+    // Unique owner id for this process/instance, stamped on every lock claim.
+    this.lockOwner = `${process.pid}-${randomUUID()}`;
   }
 
   /**
@@ -197,21 +210,43 @@ export class Scheduler {
     const startedAt = new Date();
     const SyncJob = await loadSyncJobModel();
     let jobDoc = null;
+    let attemptsMade = 0;
     if (SyncJob && schedule.workspaceId) {
       try {
+        // --- Mongo-backed overlap lock ---------------------------------
+        // 1. Reap stale locks: a previous run whose lock expired without
+        //    finishing (crashed process) is marked failed so it stops
+        //    blocking this schedule.
+        await SyncJob.updateMany(
+          { workspaceId: schedule.workspaceId, 'meta.schedule': name, status: 'running', lockExpiresAt: { $lte: startedAt } },
+          { $set: { status: 'failed', error: 'Stale scheduler lock released: previous run did not finish before its lock expired.' } },
+        );
+        // 2. Claim the lock atomically: the partial unique index on
+        //    (workspaceId, meta.schedule) while status='running' makes
+        //    this insert the claim. A duplicate-key error means another
+        //    process (or this one, via a manual trigger) already holds it.
         jobDoc = await SyncJob.create({
           workspaceId: schedule.workspaceId,
           kind: schedule.kind,
           status: 'running',
           startedAt,
+          lockOwner: this.lockOwner,
+          lockExpiresAt: new Date(startedAt.getTime() + Math.min(Math.max(schedule.intervalMs, 5 * 60 * 1000), LOCK_TTL_MS)),
+          retryCount: 0,
           meta: { schedule: name, manual },
         });
       } catch (err) {
+        if (err?.code === 11000) {
+          schedule.running = false;
+          this.logger.warn(`[scheduler] ${name} is already running in another process (Mongo lock held) — skipping overlapping run`);
+          return { skipped: true, reason: 'locked-by-other-instance' };
+        }
         this.logger.warn(`[scheduler] could not persist SyncJob for ${name}: ${err.message}`);
       }
     }
 
     const attempt = async (attemptNo) => {
+      attemptsMade = attemptNo;
       try {
         const result = await schedule.handler({
           workspaceId: schedule.workspaceId,
@@ -252,7 +287,9 @@ export class Scheduler {
         jobDoc.recordsProcessed = outcome.result?.recordsProcessed ?? 0;
         jobDoc.recordsCreated = outcome.result?.recordsCreated ?? 0;
         jobDoc.error = outcome.ok ? undefined : String(outcome.error?.message ?? outcome.error).slice(0, 1000);
-        jobDoc.meta = { ...(jobDoc.meta ?? {}), ...outcome.result?.meta, attempts: outcome.ok ? 1 : schedule.maxRetries + 1 };
+        jobDoc.retryCount = Math.max(0, attemptsMade - 1);
+        jobDoc.lockExpiresAt = undefined; // lock released: status is no longer 'running'
+        jobDoc.meta = { ...(jobDoc.meta ?? {}), ...outcome.result?.meta, attempts: attemptsMade };
         await jobDoc.save();
       } catch (err) {
         this.logger.warn(`[scheduler] could not update SyncJob for ${name}: ${err.message}`);
@@ -260,6 +297,18 @@ export class Scheduler {
     }
     if (!outcome.ok) {
       this.logger.error(`[scheduler] ${name} failed`, { message: outcome.error.message });
+      // Failed-job monitoring: alert (once past the threshold) instead of
+      // failing silently. Best-effort — a monitor failure must not mask
+      // the original job failure. Dynamic import avoids a require cycle
+      // (syncJobs.js imports this scheduler).
+      if (schedule.workspaceId) {
+        try {
+          const { monitorFailedJobs } = await import('./syncJobs.js');
+          await monitorFailedJobs(schedule.workspaceId, { userId: schedule.userId });
+        } catch (err) {
+          this.logger.warn(`[scheduler] failed-job monitor failed for ${name}: ${err.message}`);
+        }
+      }
     }
     return {
       name,
@@ -267,6 +316,7 @@ export class Scheduler {
       syncJobId: jobDoc ? String(jobDoc._id) : null,
       recordsProcessed: outcome.result?.recordsProcessed ?? 0,
       recordsCreated: outcome.result?.recordsCreated ?? 0,
+      retryCount: Math.max(0, attemptsMade - 1),
       error: outcome.ok ? null : outcome.error.message,
       startedAt: startedAt.toISOString(),
       finishedAt: finishedAt.toISOString(),

@@ -7,8 +7,9 @@ royalty analytics, Amazon Ads intelligence, global trend radar, keyword and nich
 research, competitor tracking, book portfolio management, financial intelligence,
 an AI business analyst, and an automation center.
 
-> Status: **Phase 0–4 implemented and verified (build + unit tests).**
-> Phases 5–7 are partially implemented — see
+> Status: **Phases 0–7 complete and verified (62/62 server tests, 9/9 e2e
+> smoke, client build succeeds).**
+> Phases 5–7 were finished 2026-12-07 — see
 > [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md) for exactly what is done, what is
 > wired, and what is still pending. No feature claims to work until it is
 > implemented and tested; integrations that are not configured report
@@ -38,7 +39,7 @@ kdp-intelligence/
 │   ├── src/
 │   │   ├── config/         # env (Zod-validated), MongoDB connection
 │   │   ├── middleware/     # auth, validation, rate limiting, uploads, errors
-│   │   ├── models/         # all 29 Mongoose collections
+│   │   ├── models/         # all 31 Mongoose collections
 │   │   ├── routes/         # /api/v1 routes (auth, dashboard, books, sales, ...)
 │   │   ├── services/       # business logic (controllers stay thin)
 │   │   ├── parsers/        # CSV/XLSX import pipeline, column mappings, dedupe
@@ -90,6 +91,10 @@ is required — no Redis, no Kubernetes.
 
 - **Net Profit = Finalized Royalties − Advertising Expenses − Other Expenses**
   (`server/src/utils/analytics.js` — pure, tested functions).
+- **Royalty dedupe:** for a given book + marketplace + calendar month, a
+  `RoyaltyRecord` wins and `SalesRecord.royalty` for that month is
+  superseded; with no royalty record, sales royalty counts as an estimate
+  (single source of truth: `server/src/utils/royaltyTotals.js`).
 - Estimated royalties are never mixed with finalized royalties.
 - Ad-attributed sales are never counted as KDP royalties.
 - ACOS / ROAS / CTR / CPC / conversion rate return `null` on zero denominators.

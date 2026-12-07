@@ -5,29 +5,23 @@ import { uploadLimiter } from '../middleware/rateLimit.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { asyncHandler, ApiError } from '../utils/errors.js';
 import ImportJob from '../models/ImportJob.js';
-import { createImport } from '../services/importService.js';
+import { createImport, reprocessImport } from '../services/importService.js';
 import { parsePagination, buildMeta } from '../utils/pagination.js';
 import { logAudit } from '../services/auditService.js';
 
 const router = express.Router();
 router.use(requireAuth, workspaceScope);
-// POST /imports/upload — accepts the file and records an ImportJob as queued.
-// Actual CSV/XLSX parsing lives in src/parsers/ (owned by another agent).
-// That agent has since landed ImportPipeline, but it needs a persistence
-// `store` injected and is not yet wired to this endpoint — so this route
-// does NOT invent parsed data: it stores the job honestly and returns 202.
-const KIND_TO_REPORT_TYPE = { sales: 'kdp-sales', royalties: 'kdp-royalty', royalty: 'kdp-royalty', kenp: 'kdp-kenp', advertising: 'ads-campaign', ads: 'ads-campaign' };
+// POST /imports/upload — accepts the file and runs it through the import
+// pipeline (see services/importService.js), which parses, validates,
+// dedupes and persists the rows, and records the ImportJob honestly:
+// invalid rows are listed on the job, never silently dropped.
+const KIND_TO_REPORT_TYPE = { sales: 'kdp-sales', royalties: 'kdp-royalty', royalty: 'kdp-royalty', kenp: 'kdp-kenp', advertising: 'ads-campaign', ads: 'ads-campaign', expenses: 'expenses' };
 async function handleUpload(req, res) {
   const kind = req.query.kind || req.body?.kind;
   if (!['sales', 'royalties', 'royalty', 'kenp', 'advertising', 'ads', 'expenses'].includes(kind)) {
     throw ApiError.badRequest('Query param "kind" must be one of: sales, royalties, kenp, advertising, expenses', 'INVALID_KIND');
   }
   if (!req.file) throw ApiError.badRequest('No file uploaded — send a CSV or Excel file as the "file" field', 'NO_FILE');
-  // Expenses have no KDP/Ads report parser yet: record honestly as queued for manual entry via Finance.
-  if (kind === 'expenses') {
-    const job = await ImportJob.create({ workspaceId: req.workspaceId, userId: req.user.id, kind: 'expenses', marketplace: req.query.marketplace || 'amazon.com', fileName: req.file.originalname, fileSize: req.file.size, mimeType: req.file.mimetype, status: 'queued', message: 'Expense files have no report parser yet — log expenses manually in Finance. File was received but no rows were imported.' });
-    return sendSuccess(res, { ...job.toObject(), message: job.message }, 202);
-  }
   const result = await createImport({ file: req.file.buffer, fileName: req.file.originalname, reportType: KIND_TO_REPORT_TYPE[kind], userId: req.user.id, workspaceId: req.workspaceId });
   await logAudit({ workspaceId: req.workspaceId, userId: req.user.id, action: 'import.upload', entity: 'ImportJob', entityId: String(result.importJobId || ''), details: { fileName: req.file.originalname, kind, reportType: result.reportType, inserted: result.insertedCount } });
   const job = result.importJobId ? await ImportJob.findOne({ _id: result.importJobId, workspaceId: req.workspaceId }).lean() : null;
@@ -71,6 +65,12 @@ router.get('/history', asyncHandler(async (req, res) => {
     ImportJob.countDocuments(filter),
   ]);
   return sendSuccess(res, items, 200, buildMeta({ page, limit, total }));
+}));
+router.post('/:id/reprocess', requireRole('owner', 'admin', 'member'), asyncHandler(async (req, res) => {
+  // Re-run normalization/dedupe from the stored RawRecords — no re-upload.
+  const result = await reprocessImport(req.params.id, req.workspaceId);
+  await logAudit({ workspaceId: req.workspaceId, userId: req.user.id, action: 'import.reprocess', entity: 'ImportJob', entityId: String(req.params.id), details: { reportType: result.reportType, inserted: result.insertedCount, skipped: result.skippedCount } });
+  return sendSuccess(res, result);
 }));
 router.get('/:id', asyncHandler(async (req, res) => {
   const job = await ImportJob.findOne({ _id: req.params.id, workspaceId: req.workspaceId }).lean();
