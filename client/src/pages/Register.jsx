@@ -27,8 +27,20 @@ export default function Register() {
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm({ resolver: zodResolver(schema) })
+
+  // Brave/Chrome autofill can fill the visible inputs without firing
+  // React's onChange, leaving react-hook-form's state empty — the form
+  // then fails validation with "Required" even though the fields look
+  // filled. Sync the real DOM values into the form before validating.
+  const onFormSubmit = (e) => {
+    e.preventDefault()
+    const data = Object.fromEntries(new FormData(e.currentTarget))
+    for (const [key, value] of Object.entries(data)) setValue(key, value, { shouldValidate: false })
+    handleSubmit(onSubmit)()
+  }
 
   const onSubmit = async (values) => {
     setServerError('')
@@ -52,7 +64,7 @@ export default function Register() {
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Start tracking your KDP business</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-card dark:border-ink-700 dark:bg-ink-850">
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+          <form onSubmit={onFormSubmit} className="space-y-4" noValidate>
             <div>
               <Label htmlFor="name">Full name</Label>
               <Input id="name" autoComplete="name" placeholder="Abdelwahab Darifi" {...register('name')} />
