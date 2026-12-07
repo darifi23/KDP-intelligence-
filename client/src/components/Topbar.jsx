@@ -1,0 +1,142 @@
+import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { Bell, ChevronDown, LogOut, Menu, Moon, Search, Settings, Sun, User } from 'lucide-react'
+import { useTheme } from '../contexts/ThemeContext'
+import { useAuth } from '../contexts/AuthContext'
+import { useFilters } from '../contexts/FiltersContext'
+import { DateFilter } from './DateFilter'
+import { MarketplaceSelector } from './MarketplaceSelector'
+import { Button } from './ui/Button'
+import { cn } from '../lib/utils'
+
+export function Topbar({ onMenuClick }) {
+  const { theme, toggleTheme } = useTheme()
+  const { user, logout } = useAuth()
+  const { currency, setCurrency } = useFilters()
+  const [profileOpen, setProfileOpen] = useState(false)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const navigate = useNavigate()
+
+  const submitSearch = (e) => {
+    e.preventDefault()
+    if (query.trim()) navigate(`/books?search=${encodeURIComponent(query.trim())}`)
+  }
+
+  return (
+    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur dark:border-ink-700 dark:bg-ink-900/90 lg:px-6">
+      <Button variant="ghost" size="icon" className="lg:hidden" onClick={onMenuClick} aria-label="Open menu">
+        <Menu className="h-5 w-5" />
+      </Button>
+
+      <form onSubmit={submitSearch} className="relative hidden min-w-0 flex-1 max-w-md md:block">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search books, keywords…"
+          className="h-9 w-full rounded-lg border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 dark:border-ink-600 dark:bg-ink-800 dark:text-slate-100"
+        />
+      </form>
+
+      <div className="ml-auto flex items-center gap-2">
+        <div className="hidden xl:block">
+          <MarketplaceSelector />
+        </div>
+        <div className="hidden lg:block">
+          <DateFilter />
+        </div>
+        <select
+          value={currency}
+          onChange={(e) => setCurrency(e.target.value)}
+          aria-label="Currency"
+          className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-ink-600 dark:bg-ink-800 dark:text-slate-100"
+        >
+          {['USD', 'GBP', 'EUR', 'CAD', 'AUD'].map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+
+        <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Toggle theme">
+          {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+        </Button>
+
+        <div className="relative">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              setNotifOpen((v) => !v)
+              setProfileOpen(false)
+            }}
+            aria-label="Notifications"
+          >
+            <Bell className="h-5 w-5" />
+          </Button>
+          {notifOpen && (
+            <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850">
+              <p className="px-3 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
+              <p className="px-3 pb-3 text-sm text-slate-500 dark:text-slate-400">
+                No new notifications. Alerts from imports, syncs and the AI Analyst will appear here.
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="relative">
+          <button
+            onClick={() => {
+              setProfileOpen((v) => !v)
+              setNotifOpen(false)
+            }}
+            className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-ink-800"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-600 text-sm font-semibold text-white">
+              {(user?.name || user?.email || 'W').charAt(0).toUpperCase()}
+            </span>
+            <span className="hidden max-w-32 truncate text-sm font-medium text-slate-700 dark:text-slate-200 md:block">
+              {user?.name || user?.email || 'Account'}
+            </span>
+            <ChevronDown className={cn('h-4 w-4 text-slate-400 transition-transform', profileOpen && 'rotate-180')} />
+          </button>
+          {profileOpen && (
+            <div className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-ink-700 dark:bg-ink-850">
+              <div className="px-3 py-2">
+                <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
+                  {user?.name || 'Waha'}
+                </p>
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user?.email || ''}</p>
+              </div>
+              <button
+                onClick={() => {
+                  setProfileOpen(false)
+                  navigate('/settings')
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-ink-800"
+              >
+                <Settings className="h-4 w-4" /> Settings
+              </button>
+              <button
+                onClick={() => {
+                  setProfileOpen(false)
+                  navigate('/settings')
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-ink-800"
+              >
+                <User className="h-4 w-4" /> Profile
+              </button>
+              <button
+                onClick={logout}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10"
+              >
+                <LogOut className="h-4 w-4" /> Sign out
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  )
+}

@@ -1,0 +1,12 @@
+import express from 'express';
+import { requireAuth, workspaceScope } from '../middleware/auth.js';
+import { sendSuccess } from '../utils/ApiResponse.js';
+import { asyncHandler } from '../utils/errors.js';
+import * as dashboardService from '../services/dashboardService.js';
+const router = express.Router();
+router.use(requireAuth, workspaceScope);
+router.get('/overview', asyncHandler(async (req, res) => sendSuccess(res, await dashboardService.overview(req.workspaceId, req.query))));
+router.get('/summary', asyncHandler(async (req, res) => sendSuccess(res, await dashboardService.overview(req.workspaceId, req.query))));
+router.get('/performance', asyncHandler(async (req, res) => sendSuccess(res, await dashboardService.performance(req.workspaceId, req.query))));
+router.get('/top-books', asyncHandler(async (req, res) => sendSuccess(res, await dashboardService.topBooks(req.workspaceId, req.query))));
+export default router;
