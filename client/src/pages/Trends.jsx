@@ -94,7 +94,7 @@ export default function Trends() {
                   </span>
                 </div>
               </div>
-              <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+              <div className="mt-4 grid grid-cols-1 gap-2 text-center sm:grid-cols-3">
                 <div className="rounded-lg bg-slate-50 p-2 dark:bg-ink-800">
                   <p className="text-xs text-slate-500">Demand</p>
                   <p className="font-semibold">{formatNumber(t.demand)}</p>

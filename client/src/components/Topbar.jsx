@@ -98,7 +98,7 @@ export function Topbar({ onMenuClick }) {
             )}
           </Button>
           {notifOpen && (
-            <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850">
+            <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850">
               <div className="flex items-center justify-between px-3 py-2">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
                 {unreadCount > 0 && (

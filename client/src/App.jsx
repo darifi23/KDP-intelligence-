@@ -47,7 +47,7 @@ function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 dark:bg-ink-950">
+      <div className="flex min-h-dvh items-center justify-center bg-slate-50 dark:bg-ink-950">
         <div className="w-full max-w-md space-y-3 px-6">
           <Skeleton className="h-8 w-48" />
           <Skeleton className="h-4 w-full" />

@@ -124,7 +124,7 @@ export default function Books() {
                     <Badge variant={STATUS_VARIANT[b.status] || 'default'} className="mt-2">{b.status || 'Research'}</Badge>
                   </div>
                 </div>
-                <div className="mt-4 grid grid-cols-3 gap-2 border-t border-slate-100 pt-3 text-center dark:border-ink-800">
+                <div className="mt-4 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 text-center sm:grid-cols-3 dark:border-ink-800">
                   <div>
                     <p className="text-xs text-slate-500">Units</p>
                     <p className="font-semibold">{formatNumber(b.units)}</p>
