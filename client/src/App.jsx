@@ -1,8 +1,9 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { useAuth } from './contexts/AuthContext'
 import { Layout } from './components/Layout'
 import { Skeleton } from './components/ui/Skeleton'
+import { receiveSharedFile } from './lib/sharedFile'
 // Login/Register stay eager: they are the entry point for logged-out users
 // and are small, so lazy-loading them would only delay first paint.
 // Every other page is lazy-loaded — see the chunks in dist/ after build.
@@ -68,6 +69,15 @@ function PublicRoute({ children }) {
 }
 
 export default function App() {
+  // Entry point the Android app calls when the user shares a report file
+  // into the app: window.__kdpReceiveSharedFile(name, base64).
+  useEffect(() => {
+    window.__kdpReceiveSharedFile = (name, base64) => receiveSharedFile(name, base64)
+    return () => {
+      delete window.__kdpReceiveSharedFile
+    }
+  }, [])
+
   return (
     <Suspense fallback={<PageFallback />}>
       <Routes>

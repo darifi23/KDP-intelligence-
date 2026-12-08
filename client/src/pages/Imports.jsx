@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Trash2, UploadCloud } from 'lucide-react'
 import { importsService } from '../services/imports'
+import { consumeSharedFile, onSharedFile } from '../lib/sharedFile'
 import { formatDate, formatNumber } from '../lib/utils'
 import { Button } from '../components/ui/Button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
@@ -25,6 +26,18 @@ export default function Imports() {
   const [type, setType] = useState('royalty')
   const [file, setFile] = useState(null)
   const [status, setStatus] = useState(null) // { ok, message }
+
+  // Files shared into the Android app (Share -> KDP Intelligence) arrive
+  // here ready to upload — either already waiting, or while this page is open.
+  useEffect(() => {
+    const take = (shared) => {
+      if (!shared) return
+      setFile(shared)
+      setStatus({ ok: true, message: `Received ${shared.name} — tap Upload & import.` })
+    }
+    take(consumeSharedFile())
+    return onSharedFile(take)
+  }, [])
 
   const history = useQuery({ queryKey: ['imports'], queryFn: importsService.history })
   const rows = history.data?.data || history.data?.imports || []

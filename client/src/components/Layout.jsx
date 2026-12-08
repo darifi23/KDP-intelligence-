@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Outlet, useLocation } from 'react-router-dom'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
+import { BottomNav } from './BottomNav'
 import { DateFilter } from './DateFilter'
 import { MarketplaceSelector } from './MarketplaceSelector'
 import { cn } from '../lib/utils'
@@ -26,12 +27,13 @@ export function Layout() {
           <MarketplaceSelector />
           <DateFilter />
         </div>
-        <main className="mx-auto w-full max-w-7xl px-4 py-6 lg:px-8">
+        <main className="mx-auto w-full max-w-7xl px-4 pb-24 pt-6 lg:px-8 lg:pb-6">
           <div key={location.pathname} className="page-enter">
             <Outlet />
           </div>
         </main>
       </div>
+      <BottomNav />
     </div>
   )
 }
