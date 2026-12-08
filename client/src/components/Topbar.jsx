@@ -101,7 +101,12 @@ export function Topbar({ onMenuClick }) {
             )}
           </Button>
           {notifOpen && (
-            <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] animate-pop rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850">
+            // On phones the bell is NOT at the far right (avatar + chevron sit
+            // after it), so an absolute right-0 panel of w-80 (320px) runs off
+            // the left edge of the screen — its heading and text were clipped.
+            // On small screens use a fixed panel spanning the viewport with
+            // margins instead; from sm up it is the usual anchored dropdown.
+            <div className="fixed inset-x-4 top-[4.5rem] animate-pop rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850 sm:absolute sm:inset-x-auto sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80">
               <div className="flex items-center justify-between px-3 py-2">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
                 {unreadCount > 0 && (
