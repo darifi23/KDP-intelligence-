@@ -102,11 +102,14 @@ export function Topbar({ onMenuClick }) {
           </Button>
           {notifOpen && (
             // On phones the bell is NOT at the far right (avatar + chevron sit
-            // after it), so an absolute right-0 panel of w-80 (320px) runs off
-            // the left edge of the screen — its heading and text were clipped.
-            // On small screens use a fixed panel spanning the viewport with
-            // margins instead; from sm up it is the usual anchored dropdown.
-            <div className="fixed inset-x-4 top-[4.5rem] animate-pop rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850 sm:absolute sm:inset-x-auto sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80">
+            // after it), so a w-80 (320px) panel anchored right-0 runs off the
+            // left edge and its heading/text get clipped. A fixed full-width
+            // panel fixed that, but it overlapped the top bar and the profile
+            // avatar. So: keep it anchored below the header, but narrow it on
+            // small screens to the space left of the bell (viewport minus
+            // ~7rem for the avatar/chevron/padding on the right). From sm up
+            // it is the usual 320px anchored dropdown.
+            <div className="absolute right-0 mt-2 w-[calc(100vw-7rem)] animate-pop rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850 sm:w-80">
               <div className="flex items-center justify-between px-3 py-2">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
                 {unreadCount > 0 && (
