@@ -14,7 +14,7 @@ export function StatCard({ title, value, change, changeLabel, icon: Icon, format
           </span>
         )}
       </div>
-      <p className="mt-2 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">{value}</p>
+      <p className="mt-2 animate-rise text-2xl font-bold tracking-tight text-slate-900 dark:text-white">{value}</p>
       {change !== undefined && change !== null && (
         <p className="mt-1.5 flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
           <span

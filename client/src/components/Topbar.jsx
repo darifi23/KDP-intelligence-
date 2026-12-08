@@ -5,6 +5,7 @@ import { Bell, ChevronDown, LogOut, Menu, Moon, Search, Settings, Sun, User } fr
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useFilters } from '../contexts/FiltersContext'
+import { useClickOutside } from '../hooks/useClickOutside'
 import { DateFilter } from './DateFilter'
 import { MarketplaceSelector } from './MarketplaceSelector'
 import { notificationsService } from '../services/notifications'
@@ -17,6 +18,8 @@ export function Topbar({ onMenuClick }) {
   const { currency, setCurrency } = useFilters()
   const [profileOpen, setProfileOpen] = useState(false)
   const [notifOpen, setNotifOpen] = useState(false)
+  const notifRef = useClickOutside(notifOpen, () => setNotifOpen(false))
+  const profileRef = useClickOutside(profileOpen, () => setProfileOpen(false))
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -40,7 +43,7 @@ export function Topbar({ onMenuClick }) {
   }
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur dark:border-ink-700 dark:bg-ink-900/90 lg:px-6">
+    <header className="sticky top-0 z-30 flex h-[calc(4rem+env(safe-area-inset-top)+6px)] items-center gap-3 border-b border-slate-200 bg-white/90 px-4 pt-[calc(env(safe-area-inset-top)+6px)] backdrop-blur dark:border-ink-700 dark:bg-ink-900/90 lg:px-6">
       <Button variant="ghost" size="icon" className="lg:hidden" onClick={onMenuClick} aria-label="Open menu">
         <Menu className="h-5 w-5" />
       </Button>
@@ -79,7 +82,7 @@ export function Topbar({ onMenuClick }) {
           {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
         </Button>
 
-        <div className="relative">
+        <div className="relative" ref={notifRef}>
           <Button
             variant="ghost"
             size="icon"
@@ -98,7 +101,7 @@ export function Topbar({ onMenuClick }) {
             )}
           </Button>
           {notifOpen && (
-            <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850">
+            <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] animate-pop rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850">
               <div className="flex items-center justify-between px-3 py-2">
                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
                 {unreadCount > 0 && (
@@ -134,7 +137,7 @@ export function Topbar({ onMenuClick }) {
           )}
         </div>
 
-        <div className="relative">
+        <div className="relative" ref={profileRef}>
           <button
             onClick={() => {
               setProfileOpen((v) => !v)
@@ -151,7 +154,7 @@ export function Topbar({ onMenuClick }) {
             <ChevronDown className={cn('h-4 w-4 text-slate-400 transition-transform', profileOpen && 'rotate-180')} />
           </button>
           {profileOpen && (
-            <div className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-ink-700 dark:bg-ink-850">
+            <div className="absolute right-0 mt-2 w-56 animate-pop rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-ink-700 dark:bg-ink-850">
               <div className="px-3 py-2">
                 <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
                   {user?.name || 'Account'}

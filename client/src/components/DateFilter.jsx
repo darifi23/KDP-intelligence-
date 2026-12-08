@@ -2,12 +2,14 @@ import { useState } from 'react'
 import { CalendarDays } from 'lucide-react'
 import { DATE_PRESETS } from '../lib/filters'
 import { useFilters } from '../contexts/FiltersContext'
+import { useClickOutside } from '../hooks/useClickOutside'
 import { Button } from './ui/Button'
 import { Input } from './ui/Input'
 
 export function DateFilter() {
   const { preset, setPreset, custom, setCustom, startDate, endDate } = useFilters()
   const [open, setOpen] = useState(false)
+  const dropdownRef = useClickOutside(open, () => setOpen(false))
 
   const label =
     preset === 'custom' && custom.start && custom.end
@@ -15,7 +17,7 @@ export function DateFilter() {
       : DATE_PRESETS.find((p) => p.id === preset)?.label || 'Last 30 Days'
 
   return (
-    <div className="relative">
+    <div className="relative" ref={dropdownRef}>
       <Button variant="outline" size="md" onClick={() => setOpen((v) => !v)}>
         <CalendarDays className="h-4 w-4" />
         <span className="hidden sm:inline">{label}</span>
@@ -24,7 +26,7 @@ export function DateFilter() {
         </span>
       </Button>
       {open && (
-        <div className="absolute right-0 z-40 mt-2 w-72 rounded-xl border border-slate-200 bg-white p-3 shadow-lg dark:border-ink-700 dark:bg-ink-850">
+        <div className="absolute right-0 z-40 mt-2 w-72 max-w-[calc(100vw-2rem)] animate-pop rounded-xl border border-slate-200 bg-white p-3 shadow-lg dark:border-ink-700 dark:bg-ink-850">
           <div className="grid grid-cols-2 gap-1.5">
             {DATE_PRESETS.map((p) => (
               <button

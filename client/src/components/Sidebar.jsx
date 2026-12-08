@@ -68,7 +68,7 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onCloseMobile }) {
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
         )}
       >
-        <div className="flex h-16 shrink-0 items-center gap-2 border-b border-slate-200 px-4 dark:border-ink-700">
+        <div className="flex h-[calc(4rem+env(safe-area-inset-top)+6px)] shrink-0 items-center gap-2 border-b border-slate-200 px-4 pt-[calc(env(safe-area-inset-top)+6px)] dark:border-ink-700">
           <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-brand-600 text-white">
             <Bot className="h-5 w-5" />
           </span>
