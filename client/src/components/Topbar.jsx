@@ -10,6 +10,7 @@ import { DateFilter } from './DateFilter'
 import { MarketplaceSelector } from './MarketplaceSelector'
 import { notificationsService } from '../services/notifications'
 import { Button } from './ui/Button'
+import { Select } from './ui/Select'
 import { cn, formatDate } from '../lib/utils'
 
 export function Topbar({ onMenuClick }) {
@@ -65,18 +66,19 @@ export function Topbar({ onMenuClick }) {
         <div className="hidden lg:block">
           <DateFilter />
         </div>
-        <select
+        <Select
+          align="right"
+          className="w-24"
           value={currency}
           onChange={(e) => setCurrency(e.target.value)}
           aria-label="Currency"
-          className="h-9 rounded-lg border border-slate-300 bg-white px-2 text-sm dark:border-ink-600 dark:bg-ink-800 dark:text-slate-100"
         >
           {['USD', 'GBP', 'EUR', 'CAD', 'AUD'].map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
-        </select>
+        </Select>
 
         <Button variant="ghost" size="icon" onClick={toggleTheme} aria-label="Toggle theme">
           {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}

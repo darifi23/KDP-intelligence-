@@ -4,6 +4,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import { keywordsService } from '../services/keywords'
 import { formatNumber } from '../lib/utils'
 import { Button } from '../components/ui/Button'
+import { Select } from '../components/ui/Select'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/Card'
 import { Input, Label } from '../components/ui/Input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/Table'
@@ -132,16 +133,15 @@ export default function Keywords() {
           </div>
           <div>
             <Label htmlFor="comp">Competition</Label>
-            <select
+            <Select
               id="comp"
-              className="h-9 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-ink-600 dark:bg-ink-800"
               value={form.competition}
               onChange={(e) => setForm({ ...form, competition: e.target.value })}
             >
               <option value="low">Low</option>
               <option value="medium">Medium</option>
               <option value="high">High</option>
-            </select>
+            </Select>
           </div>
           {formError && <p className="text-sm text-red-600">{formError}</p>}
           <div className="flex justify-end gap-2">
