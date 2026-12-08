@@ -251,3 +251,78 @@ scheduled automation does not run (use on-demand sync); very large file
 imports may hit the 10 s cap — split big files. After deploy, set the
 frontend's `VITE_API_URL` to `https://<backend>.vercel.app/api/v1` and
 redeploy the frontend (Vite embeds it at build time).
+
+## 2026-12-07/08 — Full QA audit (Senior QA Engineer / Full-Stack Auditor)
+
+Full audit of the whole application against the 15 requested checks
+(routes, filters, charts, KPIs, imports, dedupe, finance/currency, Ads,
+auth/isolation, states, responsive, API errors, demo values, integration
+status, forms/buttons/exports). New end-to-end suite
+`server/tests/audit.test.js` (16 tests) drives the real Express app against
+mongodb-memory-server with realistic sample reports created for the audit
+(KDP royalty/sales/KENP/expense CSVs, XLSX sales report via ExcelJS).
+Full report: `docs/AUDIT_REPORT.md`.
+
+**Critical (1, fixed):** garbage file import returned HTTP 500 — preview
+failures now return 400 (`importService.js`).
+
+**High (7, all fixed):**
+- Sales gross revenue ignored the report's revenue column — `grossRevenue`
+  variants added to the kdp-sales mapping; import uses the report value
+  when present.
+- Royalty duplicate after status change — `RoyaltyRecord` unique index no
+  longer includes `status`; upsert filter no longer matches on status.
+  **Atlas action:** drop the old unique index on
+  `(workspaceId, asin, marketplace, date, status)`.
+- Ads metrics collapsed across marketplaces — `AdDailyMetric` unique index
+  now `(workspaceId, campaignId, marketplace, date)`; aggregation key and
+  upsert filter include marketplace; the ads-campaign/keyword/search-term
+  mappings had **no `marketplace` field at all** (root cause — the column
+  was dropped during mapping). **Atlas action:** drop the old unique index
+  on `(workspaceId, campaignId, date)`.
+- Currency filter was display-only — new `server/src/utils/currency.js`
+  converts at read time from stored `ExchangeRate` rows only; responses
+  carry `currencies`, `mixedCurrency`, `conversion { to, applied,
+  unconverted }`; unconverted amounts are reported, never silently mixed.
+  Dashboard shows an amber banner naming them.
+- Dashboard ACOS/ROAS were computed from royalties — now taken from the
+  backend's attributed-ad-sales totals (`s.advertising.acos/roas`).
+- Phantom "Orders" KPI/chart — removed from the Dashboard; Sales page now
+  shows a "Records" stat; `salesSummary` no longer returns `orders: null`.
+- Net Profit was defined three different ways — now canonical everywhere:
+  **Net Profit = Finalized Royalties − Advertising Expenses − Other
+  Expenses**; `monthlyPnl` and the performance series use finalized
+  royalties and include other expenses; `financeOverview` counts `paid`
+  as well as `finalized`.
+
+**Medium (2, fixed):** notifications bell was a static placeholder — new
+`GET /api/v1/notifications` routes + Topbar fetch with unread badge and
+mark-all-read; Imports page had no expense-report option — added (backend
+already supported it).
+
+**Low (3, fixed):** auth cookie name hardcoded in `routes/auth.js` (now
+`cookieName()` from middleware); `GET /api/v1` returned 404 (now a route
+index); Topbar profile fallback showed a hardcoded personal name (now
+"Account").
+
+**Verification after fixes (2026-12-08 00:01 UTC):** `cd server && npm test`
+**85/85 pass, 9 test files** (was 69/69; +16 audit tests);
+`node scripts/e2e-smoke.mjs` **9/9 pass**; `cd client && npm run build`
+succeeds (entry 34.79 kB, was 32.72 kB). Audit suite first run was 5/15,
+second run 9/15 — the failing runs are what exposed the findings above.
+Two test expectations were corrected because the app was right and the
+test arithmetic was wrong (expense category `cover-design` is correctly
+rejected — the enum is `cover`; `totalRoyalties` 24.08 not 19.88 because
+B0BBB222222's 4.20 legitimately counts as an estimate). One unexplained
+observation, recorded honestly in the audit report: an earlier vitest run
+passed 9 tests while `financeService.js` contained a duplicate-import
+syntax error (found later via plain `node --check` and fixed).
+
+**Left open (reasons in `docs/AUDIT_REPORT.md` §6):** expense re-import
+dedupe has no unique index; per-keyword ad metrics still aggregate to
+campaign-day grain; Settings "Save preferences" only shows a toast;
+RawRecord 10,000-row cap; Google Trends experimental; Amazon Ads needs
+approval; password-reset emails need an email provider.
+
+Nothing pushed, nothing deployed, no real `.env` created, no secrets in
+the tree. Tree left clean and push-ready (`node_modules`/`dist` removed).

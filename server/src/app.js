@@ -17,6 +17,7 @@ import financeRoutes from './routes/finance.js';
 import aiRoutes from './routes/ai.js';
 import automationRoutes from './routes/automation.js';
 import importsRoutes from './routes/imports.js';
+import notificationsRoutes from './routes/notifications.js';
 
 export function createApp() {
   const app = express();
@@ -31,6 +32,23 @@ export function createApp() {
 
   app.get('/health', (_req, res) => res.json({ success: true, status: 'ok', service: 'kdp-intelligence-server' }));
   app.get('/', (_req, res) => res.json({ success: true, service: 'KDP Intelligence API', version: 'v1', docs: '/api/v1' }));
+  // Route index — the old '/' response pointed at '/api/v1' as "docs",
+  // but no such route existed (404). This lists the real endpoints.
+  app.get('/api/v1', (_req, res) => res.json({
+    success: true,
+    service: 'KDP Intelligence API',
+    version: 'v1',
+    endpoints: [
+      'GET /health', 'GET /api/v1/auth/me', 'POST /api/v1/auth/register', 'POST /api/v1/auth/login',
+      'GET /api/v1/dashboard/overview', 'GET /api/v1/dashboard/performance', 'GET /api/v1/dashboard/top-books',
+      'GET /api/v1/sales', 'GET /api/v1/sales/summary', 'GET /api/v1/sales/royalties', 'GET /api/v1/sales/kenp',
+      'GET /api/v1/advertising/metrics', 'GET /api/v1/advertising/campaigns',
+      'GET /api/v1/trends', 'GET /api/v1/research/keywords', 'GET /api/v1/research/competitors',
+      'GET /api/v1/books', 'GET /api/v1/finance/overview', 'GET /api/v1/finance/pnl',
+      'GET /api/v1/ai/insights', 'GET /api/v1/automation/status', 'GET /api/v1/notifications',
+      'POST /api/v1/imports/upload', 'GET /api/v1/imports/history',
+    ],
+  }));
 
   app.use('/api/v1/auth', authRoutes);
   app.use('/api/v1/dashboard', dashboardRoutes);
@@ -43,6 +61,7 @@ export function createApp() {
   app.use('/api/v1/ai', aiRoutes);
   app.use('/api/v1/automation', automationRoutes);
   app.use('/api/v1/imports', importsRoutes);
+  app.use('/api/v1/notifications', notificationsRoutes);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -74,7 +74,7 @@ export default function Sales() {
           ['Estimated Royalties', formatCurrency(sum.estimatedRoyalties, currency)],
           ['Finalized Royalties', formatCurrency(sum.finalizedRoyalties, currency)],
           ['Units Sold', formatNumber(sum.units)],
-          ['Orders', formatNumber(sum.orders)],
+          ['Records', formatNumber(sum.recordCount)],
         ].map(([label, value]) => (
           <Card key={label} className="p-5">
             <p className="text-sm text-slate-500 dark:text-slate-400">{label}</p>

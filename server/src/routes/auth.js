@@ -5,7 +5,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { authLimiter } from '../middleware/rateLimit.js';
 import { sendSuccess } from '../utils/ApiResponse.js';
 import { asyncHandler } from '../utils/errors.js';
-import { authCookieOptions } from '../middleware/auth.js';
+import { authCookieOptions, cookieName } from '../middleware/auth.js';
 import * as authService from '../services/authService.js';
 
 const router = express.Router();
@@ -16,16 +16,16 @@ const resetSchema = z.object({ token: z.string().min(1), newPassword: z.string()
 
 router.post('/register', authLimiter, validate(registerSchema), asyncHandler(async (req, res) => {
   const result = await authService.register(req.body);
-  res.cookie('kdp_token', result.token, authCookieOptions());
+  res.cookie(cookieName(), result.token, authCookieOptions());
   return sendSuccess(res, { user: result.user, workspace: result.workspace }, 201);
 }));
 router.post('/login', authLimiter, validate(loginSchema), asyncHandler(async (req, res) => {
   const result = await authService.login(req.body);
-  res.cookie('kdp_token', result.token, authCookieOptions());
+  res.cookie(cookieName(), result.token, authCookieOptions());
   return sendSuccess(res, { user: result.user, workspaceId: result.workspaceId });
 }));
 router.post('/logout', requireAuth, asyncHandler(async (req, res) => {
-  res.clearCookie('kdp_token', { ...authCookieOptions(), maxAge: 0 });
+  res.clearCookie(cookieName(), { ...authCookieOptions(), maxAge: 0 });
   return sendSuccess(res, { loggedOut: true });
 }));
 router.post('/forgot-password', authLimiter, validate(forgotSchema), asyncHandler(async (req, res) => {

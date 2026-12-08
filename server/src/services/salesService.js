@@ -28,37 +28,76 @@ export async function listSales(workspaceId, query = {}) {
 }
 export async function salesSummary(workspaceId, query = {}) {
   const filter = baseFilter(workspaceId, query);
+  const targetCurrency = query.currency ? String(query.currency).toUpperCase() : null;
   const [sales, royalties, kenp] = await Promise.all([
     SalesRecord.find(filter).lean(), RoyaltyRecord.find(filter).lean(), KenpRecord.find(filter).lean(),
   ]);
-  const units = sales.reduce((a, r) => a + (r.units ?? 0), 0);
-  const revenue = sumField(sales, 'grossRevenue');
+  // Currency conversion (stored rates only, see utils/currency.js): when
+  // ?currency= is requested, convert each row before aggregating so totals
+  // are single-currency. Without it, totals are raw sums and the response
+  // flags mixedCurrency so the UI warns instead of mis-labelling them.
+  let salesForTotals = sales;
+  let royaltiesForTotals = royalties;
+  let conversion = null;
+  if (targetCurrency) {
+    const { loadRateMap, sumConverted } = await import('../utils/currency.js');
+    const convertField = async (rows, field) => {
+      const rateMap = await loadRateMap({
+        fromCurrencies: [...new Set(rows.map((r) => r.currency))],
+        to: targetCurrency,
+        dates: rows.map((r) => r.date).filter(Boolean),
+      });
+      const out = [];
+      const unconverted = {};
+      let applied = true;
+      for (const row of rows) {
+        const c = sumConverted([{ amount: fromDecimal128(row[field]) ?? 0, currency: row.currency, date: row.date }], targetCurrency, rateMap);
+        out.push({ ...row, [field]: c.total });
+        if (!c.converted) {
+          applied = false;
+          for (const [code, amt] of Object.entries(c.unconverted)) unconverted[code] = round2((unconverted[code] ?? 0) + amt) ?? 0;
+        }
+      }
+      return { rows: out, applied, unconverted };
+    };
+    const rev = await convertField(sales, 'grossRevenue');
+    const roy = await convertField(sales, 'royalty');
+    salesForTotals = sales.map((r, i) => ({ ...r, grossRevenue: rev.rows[i]?.grossRevenue, royalty: roy.rows[i]?.royalty }));
+    const rroy = await convertField(royalties, 'royalty');
+    royaltiesForTotals = royalties.map((r, i) => ({ ...r, royalty: rroy.rows[i]?.royalty }));
+    const unconverted = { ...rev.unconverted, ...roy.unconverted, ...rroy.unconverted };
+    conversion = { to: targetCurrency, applied: rev.applied && roy.applied && rroy.applied, unconverted };
+  }
+  const units = salesForTotals.reduce((a, r) => a + (r.units ?? 0), 0);
+  const revenue = sumField(salesForTotals, 'grossRevenue');
   // Royalty double-counting rule (see utils/royaltyTotals.js): when a
   // RoyaltyRecord exists for a (book, marketplace, month), it wins and the
   // SalesRecord.royalty for that book/marketplace/month is NOT also added.
   const royaltyTotals = computeRoyaltyTotals(
-    sales.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0 })),
-    royalties.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0, status: r.status })),
+    salesForTotals.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0 })),
+    royaltiesForTotals.map((r) => ({ asin: r.asin, bookId: r.bookId, marketplace: r.marketplace, date: r.date, royalty: fromDecimal128(r.royalty) ?? 0, status: r.status })),
   );
   const royaltyTotal = royaltyTotals.total;
   const estimatedRoyalties = royaltyTotals.estimatedRoyaltyTotal;
   const finalizedRoyalties = royaltyTotals.finalizedTotal;
   const kenpPages = kenp.reduce((a, r) => a + (r.kenpPages ?? 0), 0);
   const byFormat = {};
-  for (const r of sales) {
+  for (const r of salesForTotals) {
     const f = r.format || 'other';
     byFormat[f] = byFormat[f] || { format: f, units: 0, revenue: 0 };
     byFormat[f].units += r.units ?? 0;
     byFormat[f].revenue = round2((byFormat[f].revenue ?? 0) + (fromDecimal128(r.grossRevenue) ?? 0));
   }
   const byMarketplace = {};
-  for (const r of sales) {
+  for (const r of salesForTotals) {
     const m = r.marketplace || 'unknown';
     byMarketplace[m] = byMarketplace[m] || { units: 0, revenue: 0 };
     byMarketplace[m].units += r.units ?? 0;
     byMarketplace[m].revenue = round2((byMarketplace[m].revenue ?? 0) + (fromDecimal128(r.grossRevenue) ?? 0));
   }
-  return { units, revenue, royaltyTotal, estimatedRoyalties, finalizedRoyalties, salesEstimatedRoyalties: royaltyTotals.salesEstimatedTotal, salesSupersededRoyalties: royaltyTotals.salesSupersededTotal, kenpPages, byMarketplace, byFormat: Object.values(byFormat), recordCount: sales.length, orders: null };
+  const { collectCurrencies } = await import('../utils/currency.js');
+  const currencies = collectCurrencies([...sales, ...royalties]);
+  return { units, revenue, royaltyTotal, estimatedRoyalties, finalizedRoyalties, salesEstimatedRoyalties: royaltyTotals.salesEstimatedTotal, salesSupersededRoyalties: royaltyTotals.salesSupersededTotal, kenpPages, byMarketplace, byFormat: Object.values(byFormat), recordCount: sales.length, currencies, mixedCurrency: currencies.length > 1, conversion };
 }
 export async function listRoyalties(workspaceId, query = {}) {
   const { page, limit, skip } = parsePagination(query);

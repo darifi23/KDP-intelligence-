@@ -95,7 +95,7 @@ export default function Finance() {
       <ChartCard
         className="mt-6"
         title="Profit & Loss"
-        description="Monthly royalties, ad spend and net profit"
+        description="Monthly royalties, ad spend and net profit (net profit = finalized royalties − ad spend − other expenses)"
         loading={pnl.isLoading}
         isEmpty={!pnlRows.length}
       >
@@ -106,9 +106,10 @@ export default function Finance() {
             <YAxis tick={{ fontSize: 12 }} />
             <Tooltip formatter={(v) => formatCurrency(v, currency)} />
             <Legend />
-            <Bar dataKey="royalties" name="Royalties" fill="#10b981" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="royalties" name="Royalties (total)" fill="#10b981" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="finalizedRoyalties" name="Finalized" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
             <Bar dataKey="adSpend" name="Ad Spend" fill="#f43f5e" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="netProfit" name="Net Profit" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="netProfit" name="Net Profit" fill="#8b5cf6" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </ChartCard>

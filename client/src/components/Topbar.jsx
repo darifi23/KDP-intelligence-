@@ -1,13 +1,15 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Bell, ChevronDown, LogOut, Menu, Moon, Search, Settings, Sun, User } from 'lucide-react'
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import { useFilters } from '../contexts/FiltersContext'
 import { DateFilter } from './DateFilter'
 import { MarketplaceSelector } from './MarketplaceSelector'
+import { notificationsService } from '../services/notifications'
 import { Button } from './ui/Button'
-import { cn } from '../lib/utils'
+import { cn, formatDate } from '../lib/utils'
 
 export function Topbar({ onMenuClick }) {
   const { theme, toggleTheme } = useTheme()
@@ -17,6 +19,20 @@ export function Topbar({ onMenuClick }) {
   const [notifOpen, setNotifOpen] = useState(false)
   const [query, setQuery] = useState('')
   const navigate = useNavigate()
+  const qc = useQueryClient()
+
+  const notifications = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => notificationsService.list({ limit: 10 }),
+    enabled: Boolean(user),
+    staleTime: 60_000,
+  })
+  const notifItems = notifications.data?.data || []
+  const unreadCount = notifications.data?.meta?.unread ?? notifItems.filter((n) => !n.read).length
+  const markAllRead = useMutation({
+    mutationFn: () => notificationsService.markAllRead(),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }),
+  })
 
   const submitSearch = (e) => {
     e.preventDefault()
@@ -72,15 +88,48 @@ export function Topbar({ onMenuClick }) {
               setProfileOpen(false)
             }}
             aria-label="Notifications"
+            className="relative"
           >
             <Bell className="h-5 w-5" />
+            {unreadCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
           </Button>
           {notifOpen && (
             <div className="absolute right-0 mt-2 w-80 rounded-xl border border-slate-200 bg-white p-2 shadow-lg dark:border-ink-700 dark:bg-ink-850">
-              <p className="px-3 py-2 text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
-              <p className="px-3 pb-3 text-sm text-slate-500 dark:text-slate-400">
-                No new notifications. Alerts from imports, syncs and the AI Analyst will appear here.
-              </p>
+              <div className="flex items-center justify-between px-3 py-2">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">Notifications</p>
+                {unreadCount > 0 && (
+                  <button
+                    onClick={() => markAllRead.mutate()}
+                    className="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400"
+                  >
+                    Mark all read
+                  </button>
+                )}
+              </div>
+              {notifications.isLoading ? (
+                <p className="px-3 pb-3 text-sm text-slate-500 dark:text-slate-400">Loading…</p>
+              ) : !notifItems.length ? (
+                <p className="px-3 pb-3 text-sm text-slate-500 dark:text-slate-400">
+                  No notifications yet. Alerts from imports, syncs and the AI Analyst will appear here.
+                </p>
+              ) : (
+                <ul className="max-h-80 space-y-1 overflow-y-auto">
+                  {notifItems.map((n) => (
+                    <li
+                      key={n._id || n.id}
+                      className={cn('rounded-lg px-3 py-2 text-sm', n.read ? 'text-slate-500 dark:text-slate-400' : 'bg-brand-50 font-medium text-slate-900 dark:bg-brand-500/10 dark:text-slate-100')}
+                    >
+                      <p>{n.title}</p>
+                      <p className="mt-0.5 text-xs font-normal text-slate-500 dark:text-slate-400">{n.message}</p>
+                      <p className="mt-0.5 text-xs text-slate-400">{formatDate(n.createdAt)}</p>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
         </div>
@@ -105,7 +154,7 @@ export function Topbar({ onMenuClick }) {
             <div className="absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg dark:border-ink-700 dark:bg-ink-850">
               <div className="px-3 py-2">
                 <p className="truncate text-sm font-medium text-slate-900 dark:text-slate-100">
-                  {user?.name || 'Waha'}
+                  {user?.name || 'Account'}
                 </p>
                 <p className="truncate text-xs text-slate-500 dark:text-slate-400">{user?.email || ''}</p>
               </div>

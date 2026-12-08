@@ -16,6 +16,7 @@ const REPORT_TYPES = [
   { id: 'sales', label: 'KDP Sales Report (CSV/XLSX)' },
   { id: 'ads', label: 'Amazon Ads Report (CSV/XLSX)' },
   { id: 'kenp', label: 'KENP Read Report (CSV)' },
+  { id: 'expenses', label: 'Expense Report (CSV)' },
 ]
 
 export default function Imports() {

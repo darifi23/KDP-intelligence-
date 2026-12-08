@@ -61,6 +61,9 @@ export async function workspaceScope(req, _res, next) {
 export function signToken(userId) {
   return jwt.sign({ sub: String(userId) }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN });
 }
+export function cookieName() {
+  return env.JWT_COOKIE_NAME;
+}
 export function authCookieOptions() {
   return {
     httpOnly: true,

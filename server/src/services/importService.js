@@ -222,8 +222,13 @@ export function createMongooseStore({ workspaceId, importJobId }) {
               filter: { workspaceId: wsId, asin: asinKey, marketplace, date, type: 'sale' },
               update: {
                 $setOnInsert: {
+                  // Gross revenue comes from the report's revenue column
+                  // when present; only fall back to list price x units.
+                  // (Pre-audit code always recomputed from list price, so
+                  // a report whose revenue differed — returns, discounts —
+                  // was silently mis-stated.)
                   ...common, type: 'sale', format: normalizeFormat(row.format),
-                  units: row.unitsSold ?? 0, royalty: dec(row.royalty), grossRevenue: dec(row.listPrice != null && row.unitsSold != null ? row.listPrice * row.unitsSold : null),
+                  units: row.unitsSold ?? 0, royalty: dec(row.royalty), grossRevenue: dec(row.grossRevenue ?? (row.listPrice != null && row.unitsSold != null ? row.listPrice * row.unitsSold : null)),
                 },
               },
               upsert: true,
@@ -232,7 +237,11 @@ export function createMongooseStore({ workspaceId, importJobId }) {
         } else if (reportType === 'kdp-royalty') {
           ops.push({
             updateOne: {
-              filter: { workspaceId: wsId, asin: asinKey, marketplace, date, status: 'estimated' },
+              // No `status` in the filter: a royalty row is one fact per
+              // (book, marketplace, date); its status changes over time.
+              // Matching on status let a re-import after a status change
+              // create a second row and double-count the royalty.
+              filter: { workspaceId: wsId, asin: asinKey, marketplace, date },
               update: {
                 $setOnInsert: {
                   ...common, periodStart: date, periodEnd: date, units: row.unitsSold ?? 0,
@@ -291,7 +300,10 @@ export function createMongooseStore({ workspaceId, importJobId }) {
         }
         const date = toDate(row.date);
         if (!date) continue;
-        const key = `${campaign._id}|${row.date}`;
+        // Marketplace is part of the grain: the same campaign on two
+        // marketplaces on the same day is two facts, not one. (Pre-audit
+        // code keyed on campaign+date only and merged them.)
+        const key = `${campaign._id}|${normalizeMarketplace(row.marketplace)}|${row.date}`;
         const agg = byCampaignDay.get(key) ?? {
           campaign, marketplace: normalizeMarketplace(row.marketplace), date,
           impressions: 0, clicks: 0, spend: 0, sales: 0, orders: 0, currency: row.currency ?? 'USD',
@@ -308,7 +320,7 @@ export function createMongooseStore({ workspaceId, importJobId }) {
       skipped += kw.skipped;
       const metricOps = [...byCampaignDay.values()].map((agg) => ({
         updateOne: {
-          filter: { workspaceId: wsId, campaignId: agg.campaign._id, date: agg.date },
+          filter: { workspaceId: wsId, campaignId: agg.campaign._id, marketplace: agg.marketplace, date: agg.date },
           update: {
             $setOnInsert: {
               workspaceId: wsId, campaignId: agg.campaign._id, date: agg.date,
@@ -570,11 +582,19 @@ export async function createImport({ file, fileName, reportType, userId, workspa
   if (preview.status === 'failed') {
     const err = new Error(preview.errors[0]?.message ?? 'Import failed');
     err.code = preview.errors[0]?.code ?? 'IMPORT_FAILED';
+    // A failed preview means the FILE is wrong (unknown type, missing
+    // columns, unparseable) — that is a client error (400), not a server
+    // crash. Pre-audit this surfaced as a 500.
+    err.status = 400;
     err.preview = preview;
     throw err;
   }
   const detectedType = preview.reportType;
-  if (!REPORT_TYPES.includes(detectedType)) throw new Error(`Unknown report type: ${detectedType}`);
+  if (!REPORT_TYPES.includes(detectedType)) {
+    const err = new Error(`Unknown report type: ${detectedType}`);
+    err.status = 400;
+    throw err;
+  }
 
   if (dryRun) return { ...preview, importJobId: null };
 

@@ -18,6 +18,13 @@ const royaltyRecordSchema = new Schema({
   source: { type: String, enum: ['kdp-report', 'csv-import', 'manual'], default: 'kdp-report' },
   importJobId: { type: Schema.Types.ObjectId, ref: 'ImportJob' },
 }, { timestamps: true });
-royaltyRecordSchema.index({ workspaceId: 1, asin: 1, marketplace: 1, date: 1, status: 1 }, { unique: true, sparse: true });
+royaltyRecordSchema.index({ workspaceId: 1, asin: 1, marketplace: 1, date: 1 }, { unique: true, sparse: true });
+// NOTE: status is deliberately NOT part of this unique index. A royalty
+// row for (book, marketplace, date) is one fact; its status (estimated ->
+// finalized -> paid) changes over time. Including status let the same
+// royalty exist twice and be double-counted. If a production database
+// still has the old index (..., status: 1), drop it in Atlas (see
+// docs/AUDIT_REPORT.md) — the import upsert below no longer matches on
+// status, so re-imports are safe even before the old index is dropped.
 royaltyRecordSchema.index({ workspaceId: 1, marketplace: 1, date: -1 });
 export default mongoose.model('RoyaltyRecord', royaltyRecordSchema);

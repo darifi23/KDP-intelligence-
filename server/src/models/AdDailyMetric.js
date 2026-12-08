@@ -17,6 +17,11 @@ const adDailyMetricSchema = new Schema({
   originalCurrency: { type: String, uppercase: true, trim: true },
   originalAmount: { type: D },
 }, { timestamps: true });
-adDailyMetricSchema.index({ workspaceId: 1, campaignId: 1, date: 1 }, { unique: true, sparse: true });
+adDailyMetricSchema.index({ workspaceId: 1, campaignId: 1, marketplace: 1, date: 1 }, { unique: true, sparse: true });
+// NOTE: marketplace is part of the unique index. The same campaign on two
+// marketplaces on the same day is two different facts — without it, a
+// second marketplace's metrics silently overwrote/collapsed into the
+// first. If a production database still has the old index (without
+// marketplace), drop it in Atlas (see docs/AUDIT_REPORT.md).
 adDailyMetricSchema.index({ workspaceId: 1, date: -1, marketplace: 1 });
 export default mongoose.model('AdDailyMetric', adDailyMetricSchema);

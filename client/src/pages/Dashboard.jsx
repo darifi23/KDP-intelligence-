@@ -17,7 +17,7 @@ import {
 import { BookOpen, DollarSign, Lightbulb, Megaphone, ShoppingCart, TrendingUp, Wallet } from 'lucide-react'
 import { dashboardService } from '../services/dashboard'
 import { useFilters } from '../contexts/FiltersContext'
-import { formatCurrency, formatNumber, formatPercent, safeDiv } from '../lib/utils'
+import { formatCurrency, formatNumber, formatPercent } from '../lib/utils'
 import { StatCard } from '../components/ui/StatCard'
 import { StatCardSkeleton } from '../components/ui/Skeleton'
 import { ChartCard } from '../components/ui/ChartCard'
@@ -70,8 +70,12 @@ export default function Dashboard() {
 
   const adSpend = Number(s.advertising?.spend ?? s.adSpend ?? 0)
   const royaltiesTotal = Number(s.totalRoyalties ?? s.royalties ?? s.revenue ?? 0)
-  const acos = safeDiv(adSpend, royaltiesTotal)
-  const roas = safeDiv(royaltiesTotal, adSpend)
+  // ACOS / ROAS come from the backend's advertising totals, which are
+  // computed from ATTRIBUTED ad sales (AdDailyMetric.sales). Pre-audit the
+  // page recomputed ACOS as adSpend / total royalties — royalties are not
+  // ad-attributed sales, so the number was wrong by definition.
+  const adAcos = s.advertising?.acos != null ? Number(s.advertising.acos) / 100 : null
+  const adRoas = s.advertising?.roas != null ? Number(s.advertising.roas) : null
   const netProfit = Number(s.netProfit ?? royaltiesTotal - adSpend - Number(s.expenses?.otherExpenses ?? s.otherExpenses ?? 0))
 
   const kpis = [
@@ -80,11 +84,10 @@ export default function Dashboard() {
     { title: 'Ad Spend', value: formatCurrency(adSpend, currency), change: s.adSpendChange, icon: Megaphone },
     { title: 'Net Profit', value: formatCurrency(netProfit, currency), change: s.netProfitChange, icon: TrendingUp },
     { title: 'Units Sold', value: formatNumber(s.units || 0), change: s.unitsChange, icon: ShoppingCart },
-    { title: 'Orders', value: formatNumber(s.orders ?? s.units ?? 0), change: s.ordersChange, icon: ShoppingCart },
     { title: 'KENP Read', value: formatNumber(s.kenpPages ?? s.kenp ?? 0), change: s.kenpChange, icon: BookOpen },
     { title: 'Books', value: formatNumber(s.bookCount ?? s.books ?? 0), icon: BookOpen },
-    { title: 'ACOS', value: formatPercent(acos), icon: Megaphone },
-    { title: 'ROAS', value: adSpend ? `${roas.toFixed(2)}x` : '—', icon: TrendingUp },
+    { title: 'ACOS', value: adAcos != null ? formatPercent(adAcos) : '—', icon: Megaphone },
+    { title: 'ROAS', value: adRoas != null ? `${adRoas.toFixed(2)}x` : '—', icon: TrendingUp },
   ]
 
   return (
@@ -96,6 +99,25 @@ export default function Dashboard() {
       </p>
 
       {summary.isError && <div className="mt-4"><ErrorBanner error={summary.error} /></div>}
+
+      {/* Currency honesty: the backend reports which currencies the raw
+          data contains. Totals that mix currencies are converted to the
+          selected currency from stored exchange rates when possible; when
+          some amounts have no stored rate they are excluded and named here
+          instead of being silently mixed in. */}
+      {s.mixedCurrency && s.conversion && !s.conversion.applied && (
+        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+          Totals mix {s.currencies?.join(' + ')} and not all amounts could be converted to {currency}
+          (no stored exchange rate). Excluded from the converted totals:{' '}
+          {Object.entries(s.conversion.unconverted || {}).map(([c, v]) => `${c} ${Number(v).toFixed(2)}`).join(', ')}.
+          Import FX rates or filter a single marketplace for exact totals.
+        </div>
+      )}
+      {s.mixedCurrency && s.conversion?.applied && (
+        <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
+          Totals converted to {currency} using stored exchange rates.
+        </p>
+      )}
 
       <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
         {summary.isLoading
@@ -126,7 +148,6 @@ export default function Dashboard() {
               <YAxis tick={{ fontSize: 12 }} />
               <Tooltip />
               <Bar dataKey="units" name="Units" fill="#10b981" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="orders" name="Orders" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -145,7 +166,7 @@ export default function Dashboard() {
           </ResponsiveContainer>
         </ChartCard>
 
-        <ChartCard title="Profit & Loss" description="Royalties, ad spend and net profit" loading={pnl.isLoading} isEmpty={!pnlRows.length}>
+        <ChartCard title="Profit & Loss" description="Royalties, ad spend and net profit (net profit = finalized royalties − ad spend − other expenses)" loading={pnl.isLoading} isEmpty={!pnlRows.length}>
           <ResponsiveContainer width="100%" height={260}>
             <BarChart data={pnlRows}>
               <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />

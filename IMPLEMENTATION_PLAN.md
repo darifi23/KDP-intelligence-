@@ -90,10 +90,23 @@ See [docs/database.md](docs/database.md).
 7. **Expense re-import dedupe** relies on a Decimal128 equality match in
    the upsert filter (no unique index on `Expense`); a duplicate could
    theoretically slip through if values are stored with different
-   representations.
-8. **Client bundle:** entry is now 32.7 kB, but the recharts vendor chunk
+   representations. (Confirmed again by the 2026-12-07/08 QA audit; left
+   open deliberately — choosing the dedupe key affects real financial data.)
+8. **Client bundle:** entry is now 34.79 kB, but the recharts vendor chunk
    is 424.68 kB and loads on first chart-page visit; further splitting
    (per-chart lazy loading) is possible later.
+9. **QA audit 2026-12-07/08** (`docs/AUDIT_REPORT.md`): 1 critical + 7 high +
+   2 medium + 3 low issues found and fixed (garbage import 500; sales gross
+   revenue ignored; royalty duplicate after status change; Ads metrics
+   collapsed across marketplaces; currency filter display-only; dashboard
+   ACOS/ROAS from royalties; phantom Orders KPI; three different Net Profit
+   definitions; static notifications bell; no expense import in the UI;
+   hardcoded cookie name; missing `GET /api/v1`; hardcoded profile name).
+   Verification after fixes: server tests 85/85, e2e smoke 9/9, client build
+   succeeds. **Atlas manual step before/after deploy:** drop the old
+   `RoyaltyRecord` unique index on `(workspaceId, asin, marketplace, date,
+   status)` and the old `AdDailyMetric` unique index on `(workspaceId,
+   campaignId, date)` so the new indexes take effect.
 
 ## Next steps (in order)
 
