@@ -11,8 +11,17 @@
  * Exits non-zero if any step returns an unexpected status.
  */
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const mongod = await MongoMemoryServer.create();
+// Same environment quirk documented in tests/db.test.js: this VM's /tmp is
+// a 512 MiB tmpfs (nearly full), and MongoDB misbehaves/refuses index
+// creation when free space on the dbpath filesystem is below 512 MiB.
+// mongodb-memory-server defaults its dbpath to /tmp, so point it at the
+// overlay filesystem under the home directory instead.
+const dbPath = fs.mkdtempSync(path.join(os.homedir(), '.kdp-mongo-e2e-'));
+const mongod = await MongoMemoryServer.create({ instance: { dbPath } });
 process.env.MONGODB_URI = mongod.getUri();
 process.env.JWT_SECRET = 'e2e-test-secret-that-is-long-enough-32';
 process.env.NODE_ENV = 'test';
@@ -79,4 +88,5 @@ check('duplicate import skipped', o.body?.data?.units === 17 && o.body?.data?.re
 
 srv.close();
 await mongod.stop();
+fs.rmSync(dbPath, { recursive: true, force: true });
 process.exit(failures ? 1 : 0);

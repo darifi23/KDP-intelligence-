@@ -7,13 +7,19 @@ royalty analytics, Amazon Ads intelligence, global trend radar, keyword and nich
 research, competitor tracking, book portfolio management, financial intelligence,
 an AI business analyst, and an automation center.
 
-> Status: **Phases 0–7 complete and verified (62/62 server tests, 9/9 e2e
-> smoke, client build succeeds).**
-> Phases 5–7 were finished 2026-12-07 — see
+> Status: **Phases 0–7 complete, QA-audited and live on Vercel (85/85
+> server tests, 9/9 e2e smoke, client build succeeds).**
+> Frontend: https://kdp-intelligence-frontend.vercel.app/ — backend:
+> https://kdp-intelligence-backend.vercel.app/ (`/health` returns 200).
+> Phases 5–7 were finished 2026-12-07; a full QA audit followed on
+> 2026-12-07/08 — see [docs/AUDIT_REPORT.md](docs/AUDIT_REPORT.md) and
 > [DEVELOPMENT_LOG.md](DEVELOPMENT_LOG.md) for exactly what is done, what is
-> wired, and what is still pending. No feature claims to work until it is
-> implemented and tested; integrations that are not configured report
-> **Not Connected** honestly instead of inventing data.
+> wired, and what is still pending (including dropping two old Atlas unique
+> indexes, Google Trends being experimental, Amazon Ads needing API
+> approval, and password-reset emails needing a production email provider).
+> No feature claims to work until it is implemented and tested; integrations
+> that are not configured report **Not Connected** honestly instead of
+> inventing data.
 
 ## Repository
 
