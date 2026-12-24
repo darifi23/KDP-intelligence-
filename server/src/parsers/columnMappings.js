@@ -78,24 +78,28 @@ export const REPORT_MAPPINGS = {
     detect: ['kindle_edition_normalized_pages_read', 'pages_read'],
   },
 
+  // Amazon Ads console campaign export (Campaign_YYYY_MM_DD.csv) uses
+  // campaign_start_date / total_cost / campaign_country / state — mapped
+  // below after a real user file was rejected as a royalty report and
+  // would otherwise have imported with no date and zero spend.
   'ads-campaign': {
     label: 'Amazon Ads campaign report',
     fields: {
-      date: { variants: ['date', 'start_date', 'report_date'], type: 'date', description: 'Report date' },
+      date: { variants: ['date', 'start_date', 'report_date', 'campaign_start_date'], type: 'date', description: 'Report date' },
       campaignId: { variants: ['campaign_id', 'campaignid'], type: 'string', description: 'Campaign ID' },
       campaignName: { variants: ['campaign_name', 'campaign', 'campaignname'], type: 'string', description: 'Campaign name' },
-      campaignStatus: { variants: ['campaign_status', 'status'], type: 'string', description: 'enabled / paused / archived' },
+      campaignStatus: { variants: ['campaign_status', 'status', 'state'], type: 'string', description: 'enabled / paused / archived' },
       adGroupId: { variants: ['ad_group_id', 'adgroup_id'], type: 'string', description: 'Ad group ID' },
       adGroupName: { variants: ['ad_group_name', 'ad_group', 'adgroup_name'], type: 'string', description: 'Ad group name' },
       impressions: { variants: ['impressions'], type: 'number', description: 'Impressions' },
       clicks: { variants: ['clicks'], type: 'number', description: 'Clicks' },
-      spend: { variants: ['spend', 'cost', 'spend_usd', 'total_spend'], type: 'money', description: 'Ad spend' },
+      spend: { variants: ['spend', 'cost', 'spend_usd', 'total_spend', 'total_cost'], type: 'money', description: 'Ad spend' },
       sales: { variants: ['sales', 'attributed_sales', 'sales_7d', 'sales_14d', 'attributed_sales_7d', 'attributed_sales_14d'], type: 'money', description: 'Attributed sales' },
       orders: { variants: ['orders', 'attributed_orders', 'orders_7d', 'purchases', 'attributed_purchases_7d', 'attributed_purchases_14d'], type: 'number', description: 'Attributed orders' },
       acos: { variants: ['acos', 'acos_7d', 'acos_14d'], type: 'number', description: 'ACOS % (spend / sales)' },
       ctr: { variants: ['ctr', 'click_through_rate'], type: 'number', description: 'Click-through rate %' },
       cpc: { variants: ['cpc', 'cost_per_click', 'avg_cpc'], type: 'money', description: 'Average cost per click' },
-      marketplace: { variants: ['marketplace', 'market_place', 'country', 'store'], type: 'string', description: 'Marketplace the ad ran on' },
+      marketplace: { variants: ['marketplace', 'market_place', 'country', 'store', 'campaign_country'], type: 'string', description: 'Marketplace the ad ran on' },
       currency: { variants: ['currency', 'curr'], type: 'string', description: 'Currency code' },
     },
     required: ['campaignName'],
