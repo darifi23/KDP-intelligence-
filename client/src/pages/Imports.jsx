@@ -145,8 +145,8 @@ export default function Imports() {
                   <TableRow key={r.id || i}>
                     <TableCell>{formatDate(r.createdAt || r.date)}</TableCell>
                     <TableCell className="font-medium">{r.fileName || '—'}</TableCell>
-                    <TableCell>{r.type || '—'}</TableCell>
-                    <TableCell className="text-right">{formatNumber(r.rowsImported ?? r.rows)}</TableCell>
+                    <TableCell>{r.kind || r.type || '—'}</TableCell>
+                    <TableCell className="text-right">{formatNumber(r.importedRows ?? r.rowsImported ?? r.rows)}</TableCell>
                     <TableCell>
                       <Badge variant={r.status === 'completed' || r.status === 'success' ? 'success' : r.status === 'failed' ? 'danger' : 'warning'}>
                         {r.status || '—'}

@@ -20,7 +20,32 @@ export async function listCampaigns(workspaceId, query = {}) {
     Campaign.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     Campaign.countDocuments(filter),
   ]);
-  return { items, meta: buildMeta({ page, limit, total }) };
+  // Join aggregated daily metrics so each campaign row shows its real
+  // impressions/clicks/spend/sales/orders for the selected period.
+  // Campaign documents themselves store no metrics — without this join
+  // the Advertising table showed zeros while summary cards (from
+  // AdDailyMetric) showed the true totals.
+  const metricFilter = baseFilter(workspaceId, query);
+  const dr = parseDateRange(query);
+  if (dr) metricFilter.date = dr;
+  if (items.length) metricFilter.campaignId = { $in: items.map((c) => c._id) };
+  const metricRows = items.length ? await AdDailyMetric.find(metricFilter).lean() : [];
+  const byCampaign = new Map();
+  for (const r of metricRows) {
+    const k = String(r.campaignId);
+    const agg = byCampaign.get(k) || { impressions: 0, clicks: 0, spend: 0, sales: 0, orders: 0 };
+    agg.impressions += r.impressions ?? 0;
+    agg.clicks += r.clicks ?? 0;
+    agg.spend += fromDecimal128(r.spend) ?? 0;
+    agg.sales += fromDecimal128(r.sales) ?? 0;
+    agg.orders += r.orders ?? 0;
+    byCampaign.set(k, agg);
+  }
+  const enriched = items.map((c) => ({
+    ...c,
+    ...(byCampaign.get(String(c._id)) || { impressions: 0, clicks: 0, spend: 0, sales: 0, orders: 0 }),
+  }));
+  return { items: enriched, meta: buildMeta({ page, limit, total }) };
 }
 export async function adMetrics(workspaceId, query = {}) {
   const filter = baseFilter(workspaceId, query);
