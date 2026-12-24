@@ -9,6 +9,20 @@ export class ApiError extends Error {
   }
 }
 
+// Backend errors arrive as { error: { message, code } } (see
+// server/src/utils/ApiResponse.js). Reading data.error directly puts an
+// OBJECT in ApiError.message, which the UI renders as "[object Object]"
+// (seen on the sign-in page). Always extract a plain string.
+function errorMessage(data, fallback) {
+  if (data && typeof data === 'object') {
+    if (data.error && typeof data.error === 'object' && data.error.message) return data.error.message
+    if (typeof data.message === 'string' && data.message) return data.message
+    if (typeof data.error === 'string' && data.error) return data.error
+  }
+  if (typeof data === 'string' && data) return data
+  return fallback
+}
+
 async function request(path, { method = 'GET', body, headers = {}, signal } = {}) {
   const res = await fetch(`${BASE_URL}${path}`, {
     method,
@@ -29,10 +43,7 @@ async function request(path, { method = 'GET', body, headers = {}, signal } = {}
   }
 
   if (!res.ok) {
-    const message =
-      (data && typeof data === 'object' && (data.message || data.error)) ||
-      `Request failed (${res.status})`
-    throw new ApiError(message, res.status, data)
+    throw new ApiError(errorMessage(data, `Request failed (${res.status})`), res.status, data)
   }
   return data
 }
@@ -54,7 +65,7 @@ export const api = {
     })
     const data = await res.json().catch(() => null)
     if (!res.ok) {
-      throw new ApiError((data && (data.message || data.error)) || `Upload failed (${res.status})`, res.status, data)
+      throw new ApiError(errorMessage(data, `Upload failed (${res.status})`), res.status, data)
     }
     return data
   },
@@ -64,7 +75,7 @@ export const api = {
     const res = await fetch(`${BASE_URL}${path}`, { credentials: 'include', signal })
     if (!res.ok) {
       const data = await res.json().catch(() => null)
-      throw new ApiError((data && (data.message || data.error)) || `Download failed (${res.status})`, res.status, data)
+      throw new ApiError(errorMessage(data, `Download failed (${res.status})`), res.status, data)
     }
     return res.blob()
   },
